@@ -446,12 +446,13 @@ def render_page(page_name: str = "home") -> bytes:
             cursor: wait;
             opacity: 0.55;
           }
-          .actions {
-            align-items: center;
+          .camera-actions {
             display: flex;
             gap: 8px;
-            flex-wrap: wrap;
-            justify-content: flex-end;
+          }
+          .camera-actions .button {
+            justify-content: center;
+            min-height: 44px;
           }
           .filter-summary {
             align-items: center;
@@ -798,7 +799,21 @@ def render_page(page_name: str = "home") -> bytes:
               flex-direction: column;
             }
             .gallery-heading-actions { width: 100%; }
-            .actions { justify-content: flex-start; }
+            .camera-actions {
+              display: grid;
+              grid-template-columns: repeat(3, minmax(0, 1fr));
+              gap: 6px;
+              width: 100%;
+            }
+            .camera-actions .button {
+              font-size: 12px;
+              gap: 4px;
+              padding-inline: 3px;
+            }
+            .camera-actions .button svg {
+              width: 14px;
+              height: 14px;
+            }
             .filter-summary {
               align-items: stretch;
               gap: 10px;
@@ -829,6 +844,9 @@ def render_page(page_name: str = "home") -> bytes:
             .icon-button { height: 38px; width: 38px; }
             .metric { padding: 13px 10px; }
             .detail { grid-template-columns: 1fr; gap: 3px; }
+          }
+          @media (max-width: 380px) {
+            .camera-actions .button svg { display: none; }
           }
           .live-preview { margin: 0 0 14px; }
           .live-preview img {
@@ -866,7 +884,7 @@ def render_page(page_name: str = "home") -> bytes:
 
           <section class="latest home-only">
             <div class="section-heading">
-              <div class="actions">
+              <div class="camera-actions">
                 <button class="button" id="live-preview-button" type="button"
                         aria-controls="live-preview-panel" aria-expanded="false">Live Preview</button>
                 <button class="button record" id="record-button" type="button">
