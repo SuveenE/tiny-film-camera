@@ -8,6 +8,7 @@ import sys
 import threading
 import unittest
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "tiny-film-cam"
@@ -128,6 +129,40 @@ class CaptureMediaServerTest(unittest.TestCase):
         result = response.status, dict(response.getheaders()), response.read()
         connection.close()
         return result
+
+    def test_preview_returns_an_uncached_jpeg_on_opt_in(self) -> None:
+        with patch.object(web.LivePreview, "frame", return_value=b"preview-jpeg"):
+            status, headers, body = self.request(
+                "POST", {"X-Tiny-Film-Preview": "1"}, "/api/preview-frame"
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "image/jpeg")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+        self.assertEqual(body, b"preview-jpeg")
+
+    def test_preview_rejects_plain_requests_without_opening_camera(self) -> None:
+        with patch.object(web.LivePreview, "frame") as frame:
+            get_status, _, _ = self.request("GET", path="/api/preview-frame")
+            post_status, _, _ = self.request("POST", path="/api/preview-frame")
+        self.assertEqual(get_status, 404)
+        self.assertEqual(post_status, 403)
+        frame.assert_not_called()
+
+    def test_preview_reports_busy_and_unavailable_separately(self) -> None:
+        for error, expected in (
+            (web.CameraBusyError("busy"), 409),
+            (web.CameraCaptureError("no camera"), 503),
+        ):
+            with self.subTest(error=error), patch.object(
+                web.LivePreview, "frame", side_effect=error
+            ):
+                status, _, body = self.request(
+                    "POST", {"X-Tiny-Film-Preview": "1"}, "/api/preview-frame"
+                )
+                self.assertEqual(status, expected)
+                self.assertEqual(json.loads(body)["error"], str(error))
 
     def test_video_endpoint_serves_safari_style_byte_ranges(self) -> None:
         status, headers, body = self.request("GET", {"Range": "bytes=2-5"})

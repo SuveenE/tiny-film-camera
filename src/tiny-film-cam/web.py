@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from battery import battery_status_from_cache
 from capture_metadata import delete_capture_metadata, read_capture_metadata
 from camera import (
+    CameraBusyError,
     CameraCaptureError,
     CameraUnavailableError,
     capture_output_dir_from_env,
@@ -24,6 +25,7 @@ from camera import (
     video_poster_path,
     video_settings_from_env,
 )
+from live_preview import LivePreview
 from photo_filters import (
     photo_filter_status_from_cache,
     selected_photo_filter_from_cache,
@@ -828,6 +830,16 @@ def render_page(page_name: str = "home") -> bytes:
             .metric { padding: 13px 10px; }
             .detail { grid-template-columns: 1fr; gap: 3px; }
           }
+          .live-preview { margin: 0 0 14px; }
+          .live-preview img {
+            display: block;
+            width: 100%;
+            max-height: 65vh;
+            object-fit: contain;
+            background: #111;
+            border-radius: 12px;
+          }
+          .live-preview img[hidden] { display: none; }
           @media (prefers-reduced-motion: reduce) {
             .gallery-thumb { transition: none; }
           }
@@ -855,6 +867,8 @@ def render_page(page_name: str = "home") -> bytes:
           <section class="latest home-only">
             <div class="section-heading">
               <div class="actions">
+                <button class="button" id="live-preview-button" type="button"
+                        aria-controls="live-preview-panel" aria-expanded="false">Live Preview</button>
                 <button class="button record" id="record-button" type="button">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"></circle></svg>
                   <span id="record-button-label">Record 10s</span>
@@ -889,6 +903,10 @@ def render_page(page_name: str = "home") -> bytes:
                   <span>Cool</span>
                 </div>
               </div>
+            </div>
+            <div class="live-preview" id="live-preview-panel" hidden>
+              <p class="status" id="live-preview-status" role="status"></p>
+              <img id="live-preview-image" alt="Live view from the camera" hidden>
             </div>
             <div class="latest-frame" id="latest-frame"></div>
             <div class="capture-info" id="capture-info"></div>
@@ -1375,6 +1393,79 @@ def render_page(page_name: str = "home") -> bytes:
             renderFilter(await response.json());
           }
 
+          const livePreviewButton = document.getElementById("live-preview-button");
+          const livePreviewPanel = document.getElementById("live-preview-panel");
+          const livePreviewStatus = document.getElementById("live-preview-status");
+          const livePreviewImage = document.getElementById("live-preview-image");
+          let liveController = null;
+          let liveFrameUrl = null;
+
+          function setLiveStatus(message) {
+            if (livePreviewStatus.textContent !== message) {
+              livePreviewStatus.textContent = message;
+            }
+          }
+
+          function clearLiveFrame() {
+            livePreviewImage.hidden = true;
+            livePreviewImage.removeAttribute("src");
+            if (liveFrameUrl) URL.revokeObjectURL(liveFrameUrl);
+            liveFrameUrl = null;
+          }
+
+          function stopLivePreview(hide = true) {
+            if (liveController) liveController.abort();
+            liveController = null;
+            clearLiveFrame();
+            livePreviewPanel.hidden = hide;
+            livePreviewButton.setAttribute("aria-expanded", String(!hide));
+            livePreviewButton.textContent = "Live Preview";
+          }
+
+          async function startLivePreview() {
+            const controller = new AbortController();
+            liveController = controller;
+            livePreviewPanel.hidden = false;
+            livePreviewButton.setAttribute("aria-expanded", "true");
+            livePreviewButton.textContent = "Stop Preview";
+            setLiveStatus("Starting live preview...");
+            while (liveController === controller) {
+              let delay = 150;
+              try {
+                const response = await fetch("/api/preview-frame", {
+                  method: "POST",
+                  headers: { "X-Tiny-Film-Preview": "1" },
+                  cache: "no-store",
+                  signal: controller.signal,
+                });
+                if (response.status === 409) {
+                  if (liveController !== controller) return;
+                  clearLiveFrame();
+                  setLiveStatus("Waiting for the camera. Preview resumes when it is free.");
+                  delay = 500;
+                } else if (!response.ok) {
+                  const data = await response.json().catch(() => ({}));
+                  throw new Error(data.error || "Live preview is unavailable.");
+                } else {
+                  const frame = await response.blob();
+                  if (liveController !== controller) return;
+                  const previousUrl = liveFrameUrl;
+                  liveFrameUrl = URL.createObjectURL(frame);
+                  livePreviewImage.src = liveFrameUrl;
+                  livePreviewImage.hidden = false;
+                  setLiveStatus("Live · framing only (no photo filter)");
+                  if (previousUrl) URL.revokeObjectURL(previousUrl);
+                }
+              } catch (error) {
+                if (liveController !== controller) return;
+                stopLivePreview(false);
+                setLiveStatus(error instanceof Error ? error.message : "Live preview is unavailable.");
+                return;
+              }
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+          }
+
           async function takePhoto() {
             if (captureButton.disabled) return;
             const wasRecordDisabled = recordButton.disabled;
@@ -1485,6 +1576,14 @@ def render_page(page_name: str = "home") -> bytes:
           });
           setInterval(() => refreshImages().catch(() => {}), 5000);
           if (!isGalleryPage) {
+            livePreviewButton.addEventListener("click", () => {
+              if (liveController) stopLivePreview();
+              else startLivePreview();
+            });
+            document.addEventListener("visibilitychange", () => {
+              if (document.hidden) stopLivePreview();
+            });
+            window.addEventListener("pagehide", () => stopLivePreview());
             captureButton.addEventListener("click", () => {
               takePhoto();
             });
@@ -1549,6 +1648,8 @@ def parse_byte_range_header(
 
 
 def build_handler(project_root: Path, port: int):
+    live_preview = LivePreview(project_root)
+
     class TinyFilmHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -1766,6 +1867,27 @@ def build_handler(project_root: Path, port: int):
 
         def do_POST(self) -> None:
             request_path = self.path.split("?", 1)[0]
+            if request_path == "/api/preview-frame":
+                # A same-origin script can set this header; an embedded image
+                # or cross-site form cannot. This service has no CORS support.
+                if self.headers.get("X-Tiny-Film-Preview") != "1":
+                    self._send_json(
+                        {"error": "Open Live Preview from the camera page."},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                try:
+                    frame = live_preview.frame()
+                except CameraBusyError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+                except CameraCaptureError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
+                else:
+                    self._send_bytes(
+                        frame, "image/jpeg",
+                        extra_headers={"Cross-Origin-Resource-Policy": "same-origin"},
+                    )
+                return
             if request_path == "/api/capture":
                 try:
                     image = capture_from_web(project_root)
