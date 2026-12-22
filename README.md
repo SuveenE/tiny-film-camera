@@ -104,12 +104,13 @@ cp .env.example .env
 ./scripts/install_service.sh --enable-now
 ```
 
-Open `http://<pi-ip>:8000` from a phone on the same Wi-Fi network. Tap
-**Live Preview** to frame a shot. The viewfinder uses a low-resolution feed
-without the final photo filter and doesn't save frames. It pauses for photos
-and videos, including when you use the physical buttons, then resumes if
-you leave it open. Tap **Stop Preview** when you're done. Captures are saved
-under `data/captures/`.
+Open `http://<pi-ip>:8000` from a phone on the same Wi-Fi network. The live
+viewfinder starts on the camera home screen. It uses a low-resolution feed
+without the final photo filter and doesn't save frames. Tap the center
+shutter to take a photo and review that shot, then tap the viewfinder icon
+on the left to return to live preview. The film-camera icon on the right
+records a 10-second clip. Preview pauses while the camera is busy or the
+page is in the background. Captures are saved under `data/captures/`.
 
 <p align="center">
   <a href="assets/web-app.jpg">

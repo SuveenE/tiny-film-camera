@@ -443,10 +443,10 @@ def render_page(page_name: str = "home") -> bytes:
           }
           .camera-actions {
             display: grid;
-            grid-template-columns: 52px minmax(0, 1fr) 52px;
+            grid-template-columns: minmax(48px, 1fr) minmax(0, 1.6fr) minmax(48px, 1fr);
             gap: 8px;
             margin-inline: auto;
-            width: min(100%, 300px);
+            width: min(100%, 380px);
           }
           .camera-actions .button {
             justify-content: center;
@@ -852,7 +852,9 @@ def render_page(page_name: str = "home") -> bytes:
             background: #111;
             border-radius: 12px;
           }
-          .live-preview img[hidden] { display: none; }
+          .live-preview img[hidden],
+          .latest-frame[hidden],
+          .capture-info[hidden] { display: none; }
           @media (prefers-reduced-motion: reduce) {
             .gallery-thumb { transition: none; }
           }
@@ -982,6 +984,7 @@ def render_page(page_name: str = "home") -> bytes:
           let selectedCaptureIndex = 0;
           let renderedCaptureKey = "";
           let renderedGalleryKey = "";
+          let imageRequestId = 0;
 
           if (isGalleryPage) {
             document.title = "Gallery · Suv's Tiny Film Camera";
@@ -1229,6 +1232,7 @@ def render_page(page_name: str = "home") -> bytes:
                   window.open(image.view_url, "_blank", "noopener");
                   return;
                 }
+                setPreviewMode(false);
                 selectCapture(index);
                 latestFrame.scrollIntoView({ block: "center" });
               });
@@ -1366,10 +1370,12 @@ def render_page(page_name: str = "home") -> bytes:
           }
 
           async function refreshImages(options = {}) {
+            const requestId = ++imageRequestId;
             const imagesUrl = isGalleryPage ? "/api/images" : `/api/images?limit=${HOME_GALLERY_LIMIT}`;
             const response = await fetch(imagesUrl, { cache: "no-store" });
             if (!response.ok) throw new Error("Image request failed");
             const data = await response.json();
+            if (requestId !== imageRequestId) return;
             renderImages(data.images || [], { ...options, totalImages: data.total });
           }
 
@@ -1420,6 +1426,7 @@ def render_page(page_name: str = "home") -> bytes:
           const livePreviewPanel = document.getElementById("live-preview-panel");
           const livePreviewStatus = document.getElementById("live-preview-status");
           const livePreviewImage = document.getElementById("live-preview-image");
+          let previewRequested = false;
           let liveController = null;
           let liveFrameUrl = null;
 
@@ -1436,25 +1443,34 @@ def render_page(page_name: str = "home") -> bytes:
             liveFrameUrl = null;
           }
 
-          function stopLivePreview(hide = true) {
+          function stopPreviewPolling() {
             if (liveController) liveController.abort();
             liveController = null;
             clearLiveFrame();
-            livePreviewPanel.hidden = hide;
-            livePreviewButton.setAttribute("aria-expanded", String(!hide));
-            livePreviewButton.removeAttribute("data-active");
-            livePreviewButton.setAttribute("aria-label", "Live Preview");
-            livePreviewButton.title = "Live Preview";
           }
 
-          async function startLivePreview() {
+          function setPreviewMode(active, error = "") {
+            previewRequested = active;
+            latestFrame.hidden = active;
+            captureInfo.hidden = active;
+            livePreviewPanel.hidden = !active && !error;
+            const label = active ? "Stop Preview" : "Live Preview";
+            livePreviewButton.setAttribute("aria-expanded", String(!livePreviewPanel.hidden));
+            livePreviewButton.toggleAttribute("data-active", active);
+            livePreviewButton.setAttribute("aria-label", label);
+            livePreviewButton.title = label;
+            if (active) {
+              startPreviewPolling();
+            } else {
+              stopPreviewPolling();
+              setLiveStatus(error);
+            }
+          }
+
+          async function startPreviewPolling() {
+            if (!previewRequested || document.hidden || liveController) return;
             const controller = new AbortController();
             liveController = controller;
-            livePreviewPanel.hidden = false;
-            livePreviewButton.setAttribute("aria-expanded", "true");
-            livePreviewButton.setAttribute("data-active", "");
-            livePreviewButton.setAttribute("aria-label", "Stop Preview");
-            livePreviewButton.title = "Stop Preview";
             setLiveStatus("Starting live preview...");
             while (liveController === controller) {
               let delay = 150;
@@ -1485,8 +1501,7 @@ def render_page(page_name: str = "home") -> bytes:
                 }
               } catch (error) {
                 if (liveController !== controller) return;
-                stopLivePreview(false);
-                setLiveStatus(error instanceof Error ? error.message : "Live preview is unavailable.");
+                setPreviewMode(false, error instanceof Error ? error.message : "Live preview is unavailable.");
                 return;
               }
               await new Promise((resolve) => setTimeout(resolve, delay));
@@ -1510,10 +1525,21 @@ def render_page(page_name: str = "home") -> bytes:
               if (!response.ok) {
                 throw new Error(data.error || "Capture failed");
               }
-              await refreshImages({ selectLatest: true });
-              await refreshDetails();
-              const savedPath = data.image && data.image.relative_path ? data.image.relative_path : "photo";
-              statusElement.textContent = `Saved ${savedPath}`;
+              const image = data.image;
+              if (image && image.relative_path) {
+                // The response identifies this exact shot, even if another
+                // device captured something newer before the gallery reloads.
+                ++imageRequestId;
+                const otherImages = captureImages.filter((item) => item.relative_path !== image.relative_path);
+                renderImages([image, ...otherImages].slice(0, HOME_GALLERY_LIMIT), {
+                  selectLatest: true,
+                  totalImages: totalCaptureCount + Number(otherImages.length === captureImages.length),
+                });
+              }
+              setPreviewMode(false);
+              refreshImages().catch(() => {});
+              refreshDetails().catch(() => {});
+              statusElement.textContent = `Saved ${image?.relative_path || "photo"}`;
             } catch (error) {
               statusElement.textContent = error instanceof Error ? error.message : "Capture failed";
             } finally {
@@ -1590,7 +1616,7 @@ def render_page(page_name: str = "home") -> bytes:
               recordButton.disabled = false;
               captureButton.disabled = wasCaptureDisabled;
               playRecordingSavedSound();
-              refreshImages({ selectLatest: true }).catch(() => {});
+              refreshImages().catch(() => {});
               refreshDetails().catch(() => {});
             } catch (error) {
               statusElement.textContent = error instanceof Error ? error.message : "Recording failed";
@@ -1607,14 +1633,14 @@ def render_page(page_name: str = "home") -> bytes:
           });
           setInterval(() => refreshImages().catch(() => {}), 5000);
           if (!isGalleryPage) {
-            livePreviewButton.addEventListener("click", () => {
-              if (liveController) stopLivePreview();
-              else startLivePreview();
-            });
+            livePreviewButton.addEventListener("click", () => setPreviewMode(!previewRequested));
             document.addEventListener("visibilitychange", () => {
-              if (document.hidden) stopLivePreview();
+              if (document.hidden) stopPreviewPolling();
+              else startPreviewPolling();
             });
-            window.addEventListener("pagehide", () => stopLivePreview());
+            window.addEventListener("pagehide", stopPreviewPolling);
+            window.addEventListener("pageshow", startPreviewPolling);
+            setPreviewMode(true);
             captureButton.addEventListener("click", () => {
               takePhoto();
             });
