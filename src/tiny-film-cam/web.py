@@ -496,7 +496,7 @@ def render_page(page_name: str = "home") -> bytes:
           }
           .camera-actions {
             display: grid;
-            grid-template-columns: minmax(48px, 1fr) minmax(0, 2.25fr) minmax(48px, 1fr);
+            grid-template-columns: minmax(48px, 1fr) minmax(0, 1.6fr) minmax(48px, 1fr);
             gap: 8px;
             margin-inline: auto;
             width: min(100%, 380px);
@@ -513,25 +513,25 @@ def render_page(page_name: str = "home") -> bytes:
           .preview-button .preview-stop,
           .preview-button[data-active] .preview-dot { display: none; }
           .preview-button[data-active] .preview-stop { display: inline; }
-          .shutter-group {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            align-items: center;
-            gap: 6px;
-          }
           .camera-actions .primary {
+            position: relative;
             background: #b83b28;
           }
           .shutter-mode {
-            display: flex;
-            align-items: center;
+            position: absolute;
+            inset-inline-end: 11px;
+            top: 50%;
+            transform: translateY(-50%);
+            display: grid;
+            place-items: center;
+            border-inline-start: 1px solid rgba(255, 231, 216, 0.55);
+            padding-inline-start: 8px;
+            height: 20px;
           }
-          .shutter-mode .mode-icon {
-            width: 30px;
-            height: 30px;
-            border-radius: 50%;
+          .camera-actions .primary .shutter-mode svg {
+            width: 16px;
+            height: 16px;
           }
-          .shutter-mode .mode-icon svg { width: 17px; height: 17px; }
           .shutter-mode[data-fallback] { opacity: 0.72; }
           .shutter-mode [data-glyph] { display: none; }
           .shutter-mode[data-filter="black_and_white"] [data-glyph="black_and_white"],
@@ -1071,22 +1071,18 @@ def render_page(page_name: str = "home") -> bytes:
                     <rect class="preview-stop" x="9" y="9" width="6" height="6" rx="1" fill="currentColor"></rect>
                   </svg>
                 </button>
-                <div class="shutter-group">
-                  <button class="button primary" id="capture-button" type="button"
-                          aria-label="Take Photo" title="Take Photo">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                  </button>
-                  <span class="shutter-mode" id="shutter-mode" data-filter="normal" data-fallback
-                        role="img" aria-label="Checking photo filter" title="Checking photo filter">
-                    <span class="mode-icon">
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <g data-glyph="black_and_white"><circle cx="12" cy="12" r="8"></circle><path d="M12 4a8 8 0 0 1 0 16Z"></path></g>
-                        <g data-glyph="normal"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></g>
-                        <g data-glyph="cool"><path d="M12 2v20M4 6l16 12M20 6 4 18M8.5 4 12 6l3.5-2M8.5 20l3.5-2 3.5 2M3.5 10 7 12l-3.5 2M20.5 10 17 12l3.5 2"></path></g>
-                      </svg>
-                    </span>
+                <button class="button primary" id="capture-button" type="button"
+                        aria-label="Take Photo" title="Take Photo" aria-describedby="shutter-mode-description">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                  <span class="shutter-mode" id="shutter-mode" data-filter="normal" data-fallback aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <g data-glyph="black_and_white"><circle cx="12" cy="12" r="8"></circle><path d="M12 4a8 8 0 0 1 0 16Z"></path></g>
+                      <g data-glyph="normal"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></g>
+                      <g data-glyph="cool"><path d="M12 2v20M4 6l16 12M20 6 4 18M8.5 4 12 6l3.5-2M8.5 20l3.5-2 3.5 2M3.5 10 7 12l-3.5 2M20.5 10 17 12l3.5 2"></path></g>
+                    </svg>
                   </span>
-                </div>
+                </button>
+                <span class="visually-hidden" id="shutter-mode-description">Checking photo filter</span>
                 <button class="button record" id="record-button" type="button"
                         aria-label="Record 10s" title="Record 10s">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1168,6 +1164,7 @@ def render_page(page_name: str = "home") -> bytes:
           const batterySummaryPercent = document.getElementById("battery-summary-percent");
           const captureButton = document.getElementById("capture-button");
           const shutterMode = document.getElementById("shutter-mode");
+          const shutterModeDescription = document.getElementById("shutter-mode-description");
           const recordButton = document.getElementById("record-button");
           const filterSummary = document.getElementById("filter-summary");
           const modeOptions = Array.from(document.querySelectorAll(".mode-option"));
@@ -1723,8 +1720,7 @@ def render_page(page_name: str = "home") -> bytes:
               ? "cool"
               : activeFilterId === "black_and_white" ? "black_and_white" : "normal";
             shutterMode.toggleAttribute("data-fallback", warning);
-            shutterMode.setAttribute("aria-label", modeLabel);
-            shutterMode.title = summary;
+            if (shutterModeDescription.textContent !== modeLabel) shutterModeDescription.textContent = modeLabel;
             modeOptions.forEach((option) => {
               const active = option.dataset.filter === activeFilterId;
               option.classList.toggle("active", active);
