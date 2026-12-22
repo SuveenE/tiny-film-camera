@@ -434,11 +434,6 @@ def render_page(page_name: str = "home") -> bytes:
             stroke-width: 2;
             width: 18px;
           }
-          .button.record svg {
-            color: var(--accent);
-            fill: currentColor;
-            stroke: none;
-          }
           .button.primary svg {
             color: #ffe7d8;
           }
@@ -447,12 +442,30 @@ def render_page(page_name: str = "home") -> bytes:
             opacity: 0.55;
           }
           .camera-actions {
-            display: flex;
+            display: grid;
+            grid-template-columns: 52px minmax(0, 1fr) 52px;
             gap: 8px;
+            margin-inline: auto;
+            width: min(100%, 300px);
           }
           .camera-actions .button {
             justify-content: center;
-            min-height: 44px;
+            min-height: 48px;
+          }
+          .camera-actions .button svg {
+            flex: none;
+            width: 20px;
+            height: 20px;
+          }
+          .preview-button .preview-stop,
+          .preview-button[data-active] .preview-dot { display: none; }
+          .preview-button[data-active] .preview-stop { display: inline; }
+          .camera-actions .primary {
+            background: #b83b28;
+          }
+          .camera-actions .primary svg {
+            width: 26px;
+            height: 26px;
           }
           .filter-summary {
             align-items: center;
@@ -799,21 +812,6 @@ def render_page(page_name: str = "home") -> bytes:
               flex-direction: column;
             }
             .gallery-heading-actions { width: 100%; }
-            .camera-actions {
-              display: grid;
-              grid-template-columns: repeat(3, minmax(0, 1fr));
-              gap: 6px;
-              width: 100%;
-            }
-            .camera-actions .button {
-              font-size: 12px;
-              gap: 4px;
-              padding-inline: 3px;
-            }
-            .camera-actions .button svg {
-              width: 14px;
-              height: 14px;
-            }
             .filter-summary {
               align-items: stretch;
               gap: 10px;
@@ -844,9 +842,6 @@ def render_page(page_name: str = "home") -> bytes:
             .icon-button { height: 38px; width: 38px; }
             .metric { padding: 13px 10px; }
             .detail { grid-template-columns: 1fr; gap: 3px; }
-          }
-          @media (max-width: 380px) {
-            .camera-actions .button svg { display: none; }
           }
           .live-preview { margin: 0 0 14px; }
           .live-preview img {
@@ -885,15 +880,27 @@ def render_page(page_name: str = "home") -> bytes:
           <section class="latest home-only">
             <div class="section-heading">
               <div class="camera-actions">
-                <button class="button" id="live-preview-button" type="button"
-                        aria-controls="live-preview-panel" aria-expanded="false">Live Preview</button>
-                <button class="button record" id="record-button" type="button">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"></circle></svg>
-                  <span id="record-button-label">Record 10s</span>
+                <button class="button preview-button" id="live-preview-button" type="button"
+                        aria-label="Live Preview" title="Live Preview"
+                        aria-controls="live-preview-panel" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"></path>
+                    <circle class="preview-dot" cx="12" cy="12" r="2"></circle>
+                    <rect class="preview-stop" x="9" y="9" width="6" height="6" rx="1" fill="currentColor"></rect>
+                  </svg>
                 </button>
-                <button class="button primary" id="capture-button" type="button">
+                <button class="button primary" id="capture-button" type="button"
+                        aria-label="Take Photo" title="Take Photo">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                  <span id="capture-button-label">Take Photo</span>
+                </button>
+                <button class="button record" id="record-button" type="button"
+                        aria-label="Record 10s" title="Record 10s">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="8" width="12" height="11" rx="2"></rect>
+                    <path d="m15 12 6-4v11l-6-4"></path>
+                    <circle cx="6" cy="5" r="3"></circle>
+                    <circle cx="12" cy="5" r="3"></circle>
+                  </svg>
                 </button>
               </div>
             </div>
@@ -966,9 +973,7 @@ def render_page(page_name: str = "home") -> bytes:
           const batterySummary = document.getElementById("battery-summary");
           const batterySummaryPercent = document.getElementById("battery-summary-percent");
           const captureButton = document.getElementById("capture-button");
-          const captureButtonLabel = document.getElementById("capture-button-label");
           const recordButton = document.getElementById("record-button");
-          const recordButtonLabel = document.getElementById("record-button-label");
           const filterSummary = document.getElementById("filter-summary");
           const modeOptions = Array.from(document.querySelectorAll(".mode-option"));
           let captureImages = [];
@@ -1437,7 +1442,9 @@ def render_page(page_name: str = "home") -> bytes:
             clearLiveFrame();
             livePreviewPanel.hidden = hide;
             livePreviewButton.setAttribute("aria-expanded", String(!hide));
-            livePreviewButton.textContent = "Live Preview";
+            livePreviewButton.removeAttribute("data-active");
+            livePreviewButton.setAttribute("aria-label", "Live Preview");
+            livePreviewButton.title = "Live Preview";
           }
 
           async function startLivePreview() {
@@ -1445,7 +1452,9 @@ def render_page(page_name: str = "home") -> bytes:
             liveController = controller;
             livePreviewPanel.hidden = false;
             livePreviewButton.setAttribute("aria-expanded", "true");
-            livePreviewButton.textContent = "Stop Preview";
+            livePreviewButton.setAttribute("data-active", "");
+            livePreviewButton.setAttribute("aria-label", "Stop Preview");
+            livePreviewButton.title = "Stop Preview";
             setLiveStatus("Starting live preview...");
             while (liveController === controller) {
               let delay = 150;
@@ -1489,7 +1498,8 @@ def render_page(page_name: str = "home") -> bytes:
             const wasRecordDisabled = recordButton.disabled;
             captureButton.disabled = true;
             recordButton.disabled = true;
-            captureButtonLabel.textContent = "Taking...";
+            captureButton.setAttribute("aria-label", "Taking photo...");
+            captureButton.title = "Taking photo...";
             statusElement.textContent = "Taking photo...";
             try {
               const response = await fetch("/api/capture", {
@@ -1509,7 +1519,8 @@ def render_page(page_name: str = "home") -> bytes:
             } finally {
               captureButton.disabled = false;
               recordButton.disabled = wasRecordDisabled;
-              captureButtonLabel.textContent = "Take Photo";
+              captureButton.setAttribute("aria-label", "Take Photo");
+              captureButton.title = "Take Photo";
             }
           }
 
@@ -1562,7 +1573,8 @@ def render_page(page_name: str = "home") -> bytes:
             const wasCaptureDisabled = captureButton.disabled;
             recordButton.disabled = true;
             captureButton.disabled = true;
-            recordButtonLabel.textContent = "Recording...";
+            recordButton.setAttribute("aria-label", "Recording...");
+            recordButton.title = "Recording...";
             statusElement.textContent = "Recording video...";
             try {
               const response = await fetch("/api/record", {
@@ -1585,7 +1597,8 @@ def render_page(page_name: str = "home") -> bytes:
             } finally {
               recordButton.disabled = false;
               captureButton.disabled = wasCaptureDisabled;
-              recordButtonLabel.textContent = "Record 10s";
+              recordButton.setAttribute("aria-label", "Record 10s");
+              recordButton.title = "Record 10s";
             }
           }
 
