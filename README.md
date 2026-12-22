@@ -117,7 +117,7 @@ When reviewing a photo, tap **Save 3 looks** below it to save Black & white,
 Normal, and Cool from the same frame. Tap the thumbnails below the photo to
 compare the saved looks. The original is marked and never replaced. The
 full gallery can also save the three looks on an eligible photo. Older Normal photos still work; older filtered photos need a saved
-ungraded original. New filtered shots retain a hidden color JPEG for this
+ungraded original. Filtered phone shots retain a hidden color JPEG for this
 feature, which uses extra storage. Set
 `TINY_FILM_CAPTURE_KEEP_FILTER_SOURCE=false` to skip that extra file. Looks
 share the shot's original exposure and white balance; they don't reproduce
@@ -157,12 +157,27 @@ your local `.env`.
 - [Troubleshooting](docs/debug.md)
 - [Enclosure and printable assets](assets/README.md)
 
+## Preview and capture speed
+
+The web service keeps the sensor ready while you frame a photo and for eight
+seconds after saving a shot. A cold start or a change of exposure profile still needs
+time to settle. The physical button can use that session on Linux. It can also
+shoot on its own when the web service is offline.
+
+The viewfinder streams 640 × 360 JPEGs. The sensor still runs in still mode, so
+exposure time and the full-resolution sensor mode can limit the preview rate.
+The phone waits for a successful save before showing the shot. A single save
+runs at a time to limit memory use. For a comparison against the original code,
+see [Benchmark the camera](docs/camera-benchmark.md).
+
 ## Limitations
 
 - The Raspberry Pi takes approximately 30 seconds to 1 minute to fully start
   up, so there is a short wait before the camera is ready to use.
-- Each photo takes approximately 3 to 6 seconds to process because images are
-  captured at full resolution.
+- Holding the camera open uses more memory and power. Set
+  `TINY_FILM_FAST_CAMERA=0` and restart the web and shutter services to disable
+  session sharing. The app falls back to separate stills if it cannot allocate
+  the two streams or Picamera2 lacks fresh-frame capture support.
 
 ## License
 

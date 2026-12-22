@@ -10,3 +10,5 @@ data/captures/
 data/battery.json
 data/filter-state.json
 AGENTS.md
+/Camera-benchmark-*.json
+/Camera-benchmark-*.json.partial

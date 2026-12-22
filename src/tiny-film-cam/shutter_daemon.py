@@ -31,6 +31,7 @@ from camera import (
     video_settings_from_env,
 )
 from photo_filters import selected_photo_filter_from_cache
+from shutter_bridge import capture_if_available
 
 
 LOGGER = logging.getLogger("tiny_film.shutter")
@@ -551,10 +552,12 @@ def main() -> None:
                 awb_lock=args.awb_lock,
                 photo_filter=photo_filter,
             )
-            output_paths = capture_photos(
-                settings,
-                on_captured=buzzer.photo_captured,
-            )
+            output_paths = capture_if_available(settings, buzzer.photo_captured)
+            if output_paths is None:
+                output_paths = capture_photos(
+                    settings,
+                    on_captured=buzzer.photo_captured,
+                )
             LOGGER.info("Saved %s photo(s): %s", len(output_paths), output_paths)
         except Exception:
             LOGGER.exception("Capture failed")
