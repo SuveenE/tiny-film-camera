@@ -939,6 +939,7 @@ def render_page(page_name: str = "home") -> bytes:
             .detail { grid-template-columns: 1fr; gap: 3px; }
           }
           .live-preview { margin: 0 0 14px; }
+          .live-preview .status:not(:empty) { margin-bottom: 8px; }
           .live-preview img {
             display: block;
             width: 100%;
