@@ -61,5 +61,5 @@ The viewfinder uses software JPEG by default. The Zero 2 W in the test
 timed out waiting for hardware MJPEG with both camera streams active.
 To try the encoder on other hardware, set `TINY_FILM_MJPEG_HARDWARE=1`
 in `.env` and restart the web service. Rotated previews always use software.
-This setting has no effect on saved photos. The camera stays warm for eight
+This setting has no effect on saved photos. The camera stays warm for three
 seconds after saving a still, even when applying a filter takes longer.
