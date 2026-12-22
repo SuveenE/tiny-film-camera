@@ -10,6 +10,7 @@ import subprocess
 from typing import Callable, Iterator, Literal
 
 from capture_metadata import write_photo_filter_metadata
+from filter_variants import filter_source_path, save_jpeg
 from photo_filters import (
     DEFAULT_PHOTO_FILTER,
     PhotoFilterName,
@@ -103,6 +104,7 @@ class CaptureSettings:
     awb_lock: bool = DEFAULT_AWB_LOCK
     photo_filter: PhotoFilterName = DEFAULT_PHOTO_FILTER
     keep_original: bool = False
+    keep_filter_source: bool = False
 
 
 @dataclass(frozen=True)
@@ -209,6 +211,7 @@ def capture_settings_from_env(project_root: Path) -> CaptureSettings:
         photo_filter=normalize_photo_filter(
             os.environ.get("TINY_FILM_CAPTURE_FILTER", DEFAULT_PHOTO_FILTER)
         ),
+        keep_filter_source=env_bool("TINY_FILM_CAPTURE_KEEP_FILTER_SOURCE", True),
     )
 
 
@@ -484,13 +487,22 @@ def _capture_and_save_image(
         original_path = output_path.with_name(f"{output_path.stem}.original.png")
         image.save(original_path, format="PNG")
         write_photo_filter_metadata(original_path, "normal")
-    image = apply_photo_filter(image, settings.photo_filter)
-    image.save(
-        output_path,
-        format="JPEG",
-        quality=_normalized_quality(settings.quality),
-    )
-    write_photo_filter_metadata(output_path, settings.photo_filter)
+    source = None
+    if settings.keep_filter_source and settings.photo_filter != "normal" and not settings.keep_original:
+        source = filter_source_path(output_path)
+        save_jpeg(source, image, max(95, settings.quality))
+    try:
+        image = apply_photo_filter(image, settings.photo_filter)
+        image.save(
+            output_path,
+            format="JPEG",
+            quality=_normalized_quality(settings.quality),
+        )
+        write_photo_filter_metadata(output_path, settings.photo_filter)
+    except Exception:
+        if source is not None:
+            source.unlink(missing_ok=True)
+        raise
 
 
 def capture_photos(

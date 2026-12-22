@@ -10,6 +10,7 @@ from email.utils import formatdate
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from battery import battery_status_from_cache
@@ -24,6 +25,14 @@ from camera import (
     record_video,
     video_poster_path,
     video_settings_from_env,
+)
+from filter_variants import (
+    SWITCH_LOOKS,
+    FilterVariantsUnavailable,
+    filter_source_path,
+    look_copy_path,
+    save_filter_variants,
+    ungraded_source,
 )
 from live_preview import LivePreview
 from photo_filters import (
@@ -151,7 +160,16 @@ def build_capture_image(project_root: Path, image_path: Path) -> dict[str, objec
     if media_type_for(image_path) == "video" and poster_path.is_file():
         poster_relative_path = poster_path.resolve().relative_to(root).as_posix()
         poster_url = f"/image/captures/{quote(poster_relative_path)}"
+    can_export = media_type_for(image_path) == "image" and ungraded_source(image_path, metadata) is not None
+    variant_of = metadata.get("filter_variant_of")
+    source = (
+        Path(relative_path).with_name(variant_of).as_posix()
+        if isinstance(variant_of, str) and Path(variant_of).name == variant_of and variant_of not in ("", ".", "..")
+        else None
+    )
     return {
+        "filter_source": source,
+        "filter_variants_url": f"/api/filter-variants/{quote(relative_path)}" if can_export else None,
         "filename": image_path.name,
         "relative_path": relative_path,
         "media_type": media_type_for(image_path),
@@ -163,6 +181,38 @@ def build_capture_image(project_root: Path, image_path: Path) -> dict[str, objec
         "poster_url": poster_url,
         "photo_filter": photo_filter if isinstance(photo_filter, dict) else None,
     }
+
+
+def related_looks(
+    project_root: Path, visible: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """Include siblings outside the gallery limit without adding gallery tiles."""
+    present = {item["relative_path"] for item in visible}
+    source_paths = {
+        str(item["filter_source"] or item["relative_path"])
+        for item in visible
+        if item["filter_source"] or item["filter_variants_url"]
+    }
+    extra = []
+    for name in sorted(source_paths):
+        source = get_capture_image_by_relative_path(project_root, quote(name))
+        if source is None:
+            continue
+        candidates = [(name, None)]
+        for look in SWITCH_LOOKS:
+            copy = look_copy_path(Path(name), look)
+            candidates.append((copy.as_posix(), name))
+        for relative, parent in candidates:
+            if relative in present:
+                continue
+            path = get_capture_image_by_relative_path(project_root, quote(relative))
+            if path is None:
+                continue
+            photo = build_capture_image(project_root, path)
+            if photo["relative_path"] == relative and photo["filter_source"] == parent:
+                extra.append(photo)
+                present.add(relative)
+    return extra
 
 
 def capture_from_web(project_root: Path) -> dict[str, object]:
@@ -218,6 +268,8 @@ def delete_capture_image(
     image_path.unlink()
     if media_type_for(image_path) == "video":
         video_poster_path(image_path).unlink(missing_ok=True)
+    else:
+        filter_source_path(image_path).unlink(missing_ok=True)
     delete_capture_metadata(image_path)
     remove_empty_capture_dirs(project_root, image_path.parent)
     return {
@@ -367,6 +419,7 @@ def render_page(page_name: str = "home") -> bytes:
             position: relative;
             box-shadow: var(--shadow);
           }
+          .latest-frame[data-media="image"] { min-height: 0; }
           .latest-frame img,
           .latest-frame video {
             display: block;
@@ -461,8 +514,28 @@ def render_page(page_name: str = "home") -> bytes:
           .preview-button[data-active] .preview-dot { display: none; }
           .preview-button[data-active] .preview-stop { display: inline; }
           .camera-actions .primary {
+            justify-content: space-between;
+            padding-inline: 12px 10px;
             background: #b83b28;
           }
+          .shutter-mode {
+            display: grid;
+            flex: none;
+            place-items: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+          }
+          .camera-actions .primary .shutter-mode svg {
+            color: inherit;
+            width: 16px;
+            height: 16px;
+          }
+          .shutter-mode[data-fallback] { opacity: 0.72; }
+          .shutter-mode [data-glyph] { display: none; }
+          .shutter-mode[data-filter="black_and_white"] [data-glyph="black_and_white"],
+          .shutter-mode[data-filter="normal"] [data-glyph="normal"],
+          .shutter-mode[data-filter="cool"] [data-glyph="cool"] { display: inline; }
           .camera-actions .primary svg {
             width: 26px;
             height: 26px;
@@ -532,14 +605,17 @@ def render_page(page_name: str = "home") -> bytes:
             stroke-width: 1.9;
             width: 19px;
           }
+          .shutter-mode[data-filter="black_and_white"],
           [data-filter="black_and_white"] .mode-icon {
             background: #34343a;
             color: #fff;
           }
+          .shutter-mode[data-filter="normal"],
           [data-filter="normal"] .mode-icon {
             background: #ffe1a0;
             color: #9a5d00;
           }
+          .shutter-mode[data-filter="cool"],
           [data-filter="cool"] .mode-icon {
             background: #dce9ff;
             color: #285ba9;
@@ -708,6 +784,112 @@ def render_page(page_name: str = "home") -> bytes:
             align-items: center;
             gap: 8px;
           }
+          .filter-summary[hidden] { display: none; }
+          .look-tray {
+            grid-column: 1 / -1;
+            display: grid;
+            gap: 12px;
+            padding: 13px;
+            border: 1px solid #373126;
+            border-radius: 16px;
+            background: #25221c;
+            color: #fff8eb;
+          }
+          .look-tray-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            min-height: 28px;
+          }
+          .look-tray-title {
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+          }
+          .look-tray-subtitle {
+            display: block;
+            margin-top: 3px;
+            color: #cabfab;
+            font-size: 11px;
+          }
+          .look-save {
+            appearance: none;
+            border: 1px solid transparent;
+            border-radius: 999px;
+            min-height: 44px;
+            padding: 0 13px;
+            background: #f0c780;
+            color: #302317;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+          }
+          .look-save:disabled { opacity: 0.72; cursor: wait; }
+          .look-options {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+          }
+          .look-choice {
+            min-width: 0;
+            padding: 3px;
+            display: grid;
+            gap: 5px;
+            text-align: center;
+            border: 1px solid #675d4b;
+            border-radius: 9px;
+            color: #eee3cf;
+            background: transparent;
+            font-family: inherit;
+            font-size: 11px;
+            cursor: pointer;
+          }
+          .look-choice[aria-pressed="true"] {
+            border-color: #f0c780;
+            background: #4b3c28;
+            color: #fff5dd;
+          }
+          .look-thumb {
+            display: block;
+            position: relative;
+            aspect-ratio: 3 / 2;
+            overflow: hidden;
+            border-radius: 5px;
+            background: #100e0b;
+          }
+          .look-thumb img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+          }
+          .look-original {
+            position: absolute;
+            left: 3px;
+            bottom: 3px;
+            padding: 2px 4px;
+            border-radius: 4px;
+            background: #201b14;
+            color: #fff8eb;
+            font-size: 9px;
+          }
+          .look-choice-label { padding-bottom: 2px; }
+          .look-feedback { margin: 0; font-size: 12px; }
+          .look-feedback:empty { display: none; }
+          .look-tray .look-feedback { color: #f5cf93; }
+          .look-tray button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+          .gallery-look-action .look-save {
+            min-height: 36px;
+            padding: 0 8px;
+            border-color: var(--line);
+            background: transparent;
+            color: var(--fg);
+            font-size: 11px;
+          }
+          .gallery-look-action .look-feedback { color: var(--muted); }
           a.icon-button,
           button.icon-button {
             appearance: none;
@@ -892,9 +1074,17 @@ def render_page(page_name: str = "home") -> bytes:
                   </svg>
                 </button>
                 <button class="button primary" id="capture-button" type="button"
-                        aria-label="Take Photo" title="Take Photo">
+                        aria-label="Take Photo" title="Take Photo" aria-describedby="shutter-mode-description">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                  <span class="shutter-mode" id="shutter-mode" data-filter="normal" data-fallback aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <g data-glyph="black_and_white"><circle cx="12" cy="12" r="8"></circle><path d="M12 4a8 8 0 0 1 0 16Z"></path></g>
+                      <g data-glyph="normal"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></g>
+                      <g data-glyph="cool"><path d="M12 2v20M4 6l16 12M20 6 4 18M8.5 4 12 6l3.5-2M8.5 20l3.5-2 3.5 2M3.5 10 7 12l-3.5 2M20.5 10 17 12l3.5 2"></path></g>
+                    </svg>
+                  </span>
                 </button>
+                <span class="visually-hidden" id="shutter-mode-description">Checking photo filter</span>
                 <button class="button record" id="record-button" type="button"
                         aria-label="Record 10s" title="Record 10s">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -975,11 +1165,20 @@ def render_page(page_name: str = "home") -> bytes:
           const batterySummary = document.getElementById("battery-summary");
           const batterySummaryPercent = document.getElementById("battery-summary-percent");
           const captureButton = document.getElementById("capture-button");
+          const shutterMode = document.getElementById("shutter-mode");
+          const shutterModeDescription = document.getElementById("shutter-mode-description");
           const recordButton = document.getElementById("record-button");
           const filterSummary = document.getElementById("filter-summary");
           const modeOptions = Array.from(document.querySelectorAll(".mode-option"));
           let captureImages = [];
           const loadedThumbnailPaths = new Set();
+          const filterExports = new Map();
+          const LOOK_MODES = [
+            ["black_and_white", "B&W", "Black & white"],
+            ["normal", "Normal", "Normal"],
+            ["cool", "Cool", "Cool"],
+          ];
+          const lookFamilies = new Map();
           let totalCaptureCount = 0;
           let selectedCaptureIndex = 0;
           let renderedCaptureKey = "";
@@ -1064,13 +1263,15 @@ def render_page(page_name: str = "home") -> bytes:
             const text = document.createElement("div");
             const name = document.createElement("div");
             name.className = "name";
-            name.textContent = image.relative_path || image.filename;
+            name.textContent = image.filename || image.relative_path;
+            name.title = image.relative_path || "";
             const meta = document.createElement("span");
             meta.className = "meta";
             const filterLabel = image.photo_filter && image.photo_filter.label
               ? image.photo_filter.label
               : "";
-            meta.textContent = [formatDate(image.modified_unix), formatBytes(image.size_bytes), filterLabel]
+            meta.title = formatDate(image.modified_unix);
+            meta.textContent = [filterLabel, formatBytes(image.size_bytes)]
               .filter(Boolean)
               .join(" / ");
             text.append(name, meta);
@@ -1087,6 +1288,152 @@ def render_page(page_name: str = "home") -> bytes:
             });
             controls.append(downloadLink, deleteButton);
             captureInfo.append(text, controls);
+            const family = getLookFamily(image);
+            if (family && !isGalleryPage) captureInfo.appendChild(makeLookTray(family, image));
+          }
+
+          function indexLookFamilies(images) {
+            lookFamilies.clear();
+            for (const item of images) {
+              if (item.filter_variants_url) {
+                lookFamilies.set(item.relative_path, { source: item, copies: new Map() });
+              }
+            }
+            for (const item of images) {
+              const family = getLookFamily(item);
+              if (family && item.photo_filter?.id) family.copies.set(item.photo_filter.id, item);
+            }
+          }
+
+          function getLookFamily(image) {
+            return lookFamilies.get(image.filter_source || image.relative_path);
+          }
+
+          function allLooksSaved(family) {
+            return LOOK_MODES.every(([id]) => family.copies.has(id));
+          }
+
+          function makeLookSave(family, compact = false) {
+            const source = family.source;
+            const key = source.relative_path;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "look-save";
+            if (compact) button.setAttribute("aria-label", `Save looks for ${source.filename}`);
+            const feedback = document.createElement("p");
+            feedback.className = "look-feedback";
+            feedback.setAttribute("role", "status");
+            const state = filterExports.get(key);
+            button.disabled = Boolean(state?.saving);
+            button.textContent = state?.saving ? "Saving…" : compact ? "Save looks" : "Save 3 looks";
+            feedback.textContent = state?.error || "";
+            button.addEventListener("click", async () => {
+              if (filterExports.get(key)?.saving) return;
+              filterExports.set(key, { saving: true });
+              button.disabled = true;
+              button.textContent = "Saving…";
+              feedback.textContent = "";
+              try {
+                const response = await fetch(source.filter_variants_url, {
+                  method: "POST",
+                  headers: { "X-Tiny-Film-Filter-Variants": "1" },
+                });
+                if (!response.ok) {
+                  const result = await response.json();
+                  throw new Error(result.error || "Could not save the looks.");
+                }
+                filterExports.delete(key);
+                await refreshImages().catch(() => {
+                  filterExports.set(key, { error: "Saved. Refresh to see the looks." });
+                });
+                if (!compact && (document.activeElement === button || document.activeElement === document.body)) {
+                  captureInfo.querySelector('.look-choice[aria-pressed="true"]')?.focus({ preventScroll: true });
+                }
+              } catch (error) {
+                filterExports.set(key, { error: error.message || "Could not save the looks." });
+              } finally {
+                if (button.isConnected) {
+                  button.disabled = false;
+                  button.textContent = compact ? "Save looks" : "Save 3 looks";
+                  feedback.textContent = filterExports.get(key)?.error || "";
+                }
+              }
+            });
+            return { button, feedback };
+          }
+
+          function makeLookTray(family, selected) {
+            const tray = document.createElement("div");
+            tray.className = "look-tray";
+            tray.setAttribute("role", "group");
+            tray.setAttribute("aria-label", "Photo looks");
+            const header = document.createElement("div");
+            header.className = "look-tray-header";
+            const heading = document.createElement("div");
+            const title = document.createElement("span");
+            title.className = "look-tray-title";
+            title.textContent = "Looks";
+            heading.appendChild(title);
+            header.appendChild(heading);
+            tray.appendChild(header);
+
+            if (!allLooksSaved(family)) {
+              const note = document.createElement("span");
+              note.className = "look-tray-subtitle";
+              note.textContent = "B&W · Normal · Cool";
+              heading.appendChild(note);
+              const { button, feedback } = makeLookSave(family);
+              header.appendChild(button);
+              tray.appendChild(feedback);
+            }
+
+            if (family.copies.size > 1) {
+              const options = document.createElement("div");
+              options.className = "look-options";
+              for (const [id, short, label] of LOOK_MODES) {
+                const item = family.copies.get(id);
+                if (!item) continue;
+                const original = item.relative_path === family.source.relative_path;
+                const choice = document.createElement("button");
+                choice.type = "button";
+                choice.className = "look-choice";
+                choice.setAttribute("aria-label", original ? `${label}, original` : label);
+                choice.setAttribute("aria-pressed", String(item.relative_path === selected.relative_path));
+                const thumb = document.createElement("span");
+                thumb.className = "look-thumb";
+                const photo = document.createElement("img");
+                photo.src = `${item.view_url}?v=${encodeURIComponent(item.modified_unix || "")}`;
+                photo.alt = "";
+                photo.decoding = "async";
+                thumb.appendChild(photo);
+                if (original) {
+                  const badge = document.createElement("span");
+                  badge.className = "look-original";
+                  badge.textContent = "Original";
+                  thumb.appendChild(badge);
+                }
+                const caption = document.createElement("span");
+                caption.className = "look-choice-label";
+                caption.textContent = short;
+                choice.append(thumb, caption);
+                choice.addEventListener("click", () => {
+                  const index = captureImages.findIndex((photo) => photo.relative_path === item.relative_path);
+                  selectCapture(index);
+                  captureInfo.querySelector('.look-choice[aria-pressed="true"]')?.focus({ preventScroll: true });
+                });
+                options.appendChild(choice);
+              }
+              tray.appendChild(options);
+            }
+            return tray;
+          }
+
+          function makeGalleryLookAction(family) {
+            const action = document.createElement("div");
+            action.className = "gallery-look-action";
+            const { button, feedback } = makeLookSave(family, true);
+            action.append(button, feedback);
+            return action;
           }
 
           function renderMediaError(image) {
@@ -1106,6 +1453,7 @@ def render_page(page_name: str = "home") -> bytes:
           function renderSelectedCapture(force = false) {
             if (!captureImages.length) {
               renderedCaptureKey = "";
+              delete latestFrame.dataset.media;
               latestFrame.innerHTML = '<div class="empty">No captures yet.</div>';
               captureInfo.innerHTML = "";
               return;
@@ -1113,10 +1461,13 @@ def render_page(page_name: str = "home") -> bytes:
 
             const image = captureImages[selectedCaptureIndex];
             const viewUrl = image.view_url || image.download_url || "";
-            const captureKey = `${image.relative_path || image.filename}:${image.modified_unix || ""}`;
+            const family = getLookFamily(image);
+            const copies = family ? Array.from(family.copies.values(), (item) => item.relative_path).join("|") : "";
+            const captureKey = `${image.relative_path || image.filename}:${image.modified_unix || ""}:${copies}`;
             if (!force && renderedCaptureKey === captureKey) return;
 
             renderedCaptureKey = captureKey;
+            latestFrame.dataset.media = image.media_type;
             latestFrame.innerHTML = "";
             const previewSrc = `${viewUrl}?v=${encodeURIComponent(image.modified_unix || "")}`;
             let preview;
@@ -1142,7 +1493,8 @@ def render_page(page_name: str = "home") -> bytes:
           }
 
           function renderGallery() {
-            const galleryKey = `${isGalleryPage}:${selectedCaptureIndex}:${captureImages
+            const visibleCaptures = isGalleryPage ? captureImages : captureImages.slice(0, HOME_GALLERY_LIMIT);
+            const galleryKey = `${isGalleryPage}:${selectedCaptureIndex}:${visibleCaptures
               .map((image) => `${image.relative_path}:${image.modified_unix}`)
               .join("|")}`;
             if (renderedGalleryKey === galleryKey) return;
@@ -1150,8 +1502,8 @@ def render_page(page_name: str = "home") -> bytes:
             renderedGalleryKey = galleryKey;
             captureBrowser.innerHTML = "";
             galleryCount.textContent = totalCaptureCount
-              ? !isGalleryPage && totalCaptureCount > captureImages.length
-                ? `Showing ${captureImages.length} of ${totalCaptureCount} items`
+              ? !isGalleryPage && totalCaptureCount > visibleCaptures.length
+                ? `Showing ${visibleCaptures.length} of ${totalCaptureCount} items`
                 : `${totalCaptureCount} item${totalCaptureCount === 1 ? "" : "s"}`
               : "";
             if (!captureImages.length) {
@@ -1160,7 +1512,7 @@ def render_page(page_name: str = "home") -> bytes:
             }
 
             const fragment = document.createDocumentFragment();
-            captureImages.forEach((image, index) => {
+            visibleCaptures.forEach((image, index) => {
               const item = document.createElement("div");
               item.className = [
                 "gallery-item",
@@ -1237,6 +1589,10 @@ def render_page(page_name: str = "home") -> bytes:
                 latestFrame.scrollIntoView({ block: "center" });
               });
               item.appendChild(previewButton);
+              const family = getLookFamily(image);
+              if (isGalleryPage && image.filter_variants_url && family && !allLooksSaved(family)) {
+                item.appendChild(makeGalleryLookAction(family));
+              }
               fragment.appendChild(item);
             });
             captureBrowser.appendChild(fragment);
@@ -1246,6 +1602,8 @@ def render_page(page_name: str = "home") -> bytes:
             const previousSelection = captureImages[selectedCaptureIndex];
             const previousPath = previousSelection && previousSelection.relative_path;
             captureImages = images;
+            indexLookFamilies(images);
+            filterSummary.hidden = !previewRequested && images.length > 0;
             totalCaptureCount = Number.isFinite(options.totalImages) ? options.totalImages : images.length;
             if (Number.isFinite(options.selectedIndex)) {
               selectedCaptureIndex = clampCaptureIndex(options.selectedIndex, captureImages);
@@ -1357,11 +1715,14 @@ def render_page(page_name: str = "home") -> bytes:
             const summary = warning
               ? details.error || "Filter switch unavailable; using Normal"
               : `Current mode: ${label}`;
+            const modeLabel = warning ? `Current photo mode: ${label}. ${summary}` : `Current photo mode: ${label}`;
             filterSummary.title = summary;
-            filterSummary.setAttribute(
-              "aria-label",
-              warning ? `Current photo mode: ${label}. ${summary}` : `Current photo mode: ${label}`,
-            );
+            filterSummary.setAttribute("aria-label", modeLabel);
+            shutterMode.dataset.filter = ["cool", "wes_anderson", "wes_rose"].includes(activeFilterId)
+              ? "cool"
+              : activeFilterId === "black_and_white" ? "black_and_white" : "normal";
+            shutterMode.toggleAttribute("data-fallback", warning);
+            if (shutterModeDescription.textContent !== modeLabel) shutterModeDescription.textContent = modeLabel;
             modeOptions.forEach((option) => {
               const active = option.dataset.filter === activeFilterId;
               option.classList.toggle("active", active);
@@ -1376,7 +1737,8 @@ def render_page(page_name: str = "home") -> bytes:
             if (!response.ok) throw new Error("Image request failed");
             const data = await response.json();
             if (requestId !== imageRequestId) return;
-            renderImages(data.images || [], { ...options, totalImages: data.total });
+            const images = [...(data.images || []), ...(data.related_looks || [])];
+            renderImages(images, { ...options, totalImages: data.total });
           }
 
           async function deleteCapture(image) {
@@ -1451,6 +1813,7 @@ def render_page(page_name: str = "home") -> bytes:
 
           function setPreviewMode(active, error = "") {
             previewRequested = active;
+            filterSummary.hidden = !active && captureImages.length > 0;
             latestFrame.hidden = active;
             captureInfo.hidden = active;
             livePreviewPanel.hidden = !active && !error;
@@ -1706,6 +2069,7 @@ def parse_byte_range_header(
 
 def build_handler(project_root: Path, port: int):
     live_preview = LivePreview(project_root)
+    filter_export_lock = Lock()
 
     class TinyFilmHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1842,12 +2206,11 @@ def build_handler(project_root: Path, port: int):
                 image_paths = iter_capture_images(project_root)
                 limit = parse_capture_list_limit(parsed_request.query)
                 visible_paths = image_paths if limit is None else image_paths[:limit]
+                images = [build_capture_image(project_root, path) for path in visible_paths]
                 self._send_json(
                     {
-                        "images": [
-                            build_capture_image(project_root, path)
-                            for path in visible_paths
-                        ],
+                        "images": images,
+                        "related_looks": related_looks(project_root, images) if limit is not None else [],
                         "total": len(image_paths),
                     }
                 )
@@ -1945,6 +2308,39 @@ def build_handler(project_root: Path, port: int):
                         extra_headers={"Cross-Origin-Resource-Policy": "same-origin"},
                     )
                 return
+            if request_path.startswith("/api/filter-variants/"):
+                if self.headers.get("X-Tiny-Film-Filter-Variants") != "1":
+                    self._send_json(
+                        {"error": "Save looks from the camera page."},
+                        status=HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                relative_path = request_path[len("/api/filter-variants/") :]
+                if not filter_export_lock.acquire(blocking=False):
+                    self._send_json(
+                        {"error": "Another photo is being updated. Try again shortly."},
+                        status=HTTPStatus.CONFLICT,
+                    )
+                    return
+                try:
+                    image_path = get_capture_image_by_relative_path(project_root, relative_path)
+                    if image_path is None or media_type_for(image_path) != "image":
+                        self._send_json({"error": "Photo not found."}, status=HTTPStatus.NOT_FOUND)
+                        return
+                    paths = save_filter_variants(image_path, capture_settings_from_env(project_root).quality)
+                    images = [build_capture_image(project_root, path) for path in paths]
+                except (FilterVariantsUnavailable, FileExistsError) as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.CONFLICT)
+                except (OSError, ValueError):
+                    self._send_json(
+                        {"error": "Could not save the looks. Check the photo and available storage."},
+                        status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                    )
+                else:
+                    self._send_json({"images": images})
+                finally:
+                    filter_export_lock.release()
+                return
             if request_path == "/api/capture":
                 try:
                     image = capture_from_web(project_root)
@@ -1998,7 +2394,8 @@ def build_handler(project_root: Path, port: int):
             if request_path.startswith("/api/captures/"):
                 relative_path = request_path[len("/api/captures/") :]
                 try:
-                    deleted = delete_capture_image(project_root, relative_path)
+                    with filter_export_lock:
+                        deleted = delete_capture_image(project_root, relative_path)
                 except OSError as exc:
                     self._send_json(
                         {"ok": False, "error": f"Delete failed: {exc}"},
