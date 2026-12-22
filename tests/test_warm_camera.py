@@ -114,6 +114,23 @@ class WarmTest(unittest.TestCase):
             wait.assert_not_called()
         self.assertEqual(sensor.controls[0]["ExposureValue"], 0.0)
 
+    def test_each_save_restarts_three_second_idle_window(self):
+        with patch("live_preview.monotonic", return_value=100.0) as clock:
+            self.live.capture(self.settings)
+            worker = self.live._worker
+            clock.return_value = 102.9
+            worker.join(0.2)
+            self.live.capture(self.settings)
+            self.assertEqual(self.live.last_capture_mode, "warm")
+            self.assertEqual(len(Sensor.opened), 1)
+
+            clock.return_value = 105.8
+            worker.join(0.2)
+            self.assertFalse(Sensor.opened[0].closed)
+            clock.return_value = 106.0
+            worker.join(1)
+            self.assertTrue(Sensor.opened[0].closed)
+
     def test_slow_save_keeps_camera_until_idle_after_completion(self):
         started, release = Event(), Event()
 

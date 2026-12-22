@@ -159,10 +159,12 @@ your local `.env`.
 
 ## Preview and capture speed
 
-The web service keeps the sensor ready while you frame a photo and for eight
-seconds after saving a shot. A cold start or a change of exposure profile still needs
-time to settle. The physical button can use that session on Linux. It can also
-shoot on its own when the web service is offline.
+The web service keeps the sensor ready while you frame a photo and for three
+seconds after each save. With preview off, a longer pause lets the camera
+close to save power. The next shot then needs time to start the camera.
+Changing exposure profiles also takes time to settle. The physical button
+can use the same session on Linux or shoot on its own when the web service
+is offline.
 
 The viewfinder streams 640 × 360 JPEGs. The sensor still runs in still mode, so
 exposure time and the full-resolution sensor mode can limit the preview rate.
