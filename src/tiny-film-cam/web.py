@@ -540,83 +540,15 @@ def render_page(page_name: str = "home") -> bytes:
             width: 26px;
             height: 26px;
           }
-          .filter-summary {
-            align-items: center;
-            background: rgba(255, 253, 248, 0.82);
-            border: 1px solid var(--line);
-            border-radius: 18px;
-            display: grid;
-            gap: 16px;
-            grid-template-columns: minmax(145px, 0.72fr) minmax(0, 2fr);
-            padding: 14px;
-          }
-          .filter-summary.warning {
-            border-color: rgba(227, 79, 50, 0.55);
-          }
-          .mode-copy {
-            display: grid;
-            gap: 3px;
-            padding: 0 4px;
-          }
-          .eyebrow {
-            color: var(--muted);
-            font-size: 11px;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-          }
-          .mode-options {
-            display: grid;
-            gap: 8px;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-          }
-          .mode-option {
-            align-items: center;
-            border: 1px solid transparent;
-            border-radius: 13px;
-            color: var(--muted);
-            display: flex;
-            gap: 8px;
-            min-width: 0;
-            padding: 8px;
-          }
-          .mode-option.active {
-            background: var(--surface-strong);
-            border-color: var(--line);
-            box-shadow: 0 5px 14px rgba(58, 44, 27, 0.08);
-            color: var(--fg);
-            font-weight: 650;
-          }
-          .mode-icon {
-            align-items: center;
-            border-radius: 10px;
-            display: inline-flex;
-            flex: 0 0 auto;
-            height: 34px;
-            justify-content: center;
-            width: 34px;
-          }
-          .mode-icon svg {
-            display: block;
-            fill: none;
-            height: 19px;
-            stroke: currentColor;
-            stroke-linecap: round;
-            stroke-linejoin: round;
-            stroke-width: 1.9;
-            width: 19px;
-          }
-          .shutter-mode[data-filter="black_and_white"],
-          [data-filter="black_and_white"] .mode-icon {
+          .shutter-mode[data-filter="black_and_white"] {
             background: #34343a;
             color: #fff;
           }
-          .shutter-mode[data-filter="normal"],
-          [data-filter="normal"] .mode-icon {
+          .shutter-mode[data-filter="normal"] {
             background: #ffe1a0;
             color: #9a5d00;
           }
-          .shutter-mode[data-filter="cool"],
-          [data-filter="cool"] .mode-icon {
+          .shutter-mode[data-filter="cool"] {
             background: #dce9ff;
             color: #285ba9;
           }
@@ -784,7 +716,6 @@ def render_page(page_name: str = "home") -> bytes:
             align-items: center;
             gap: 8px;
           }
-          .filter-summary[hidden] { display: none; }
           .look-tray {
             grid-column: 1 / -1;
             display: grid;
@@ -994,24 +925,6 @@ def render_page(page_name: str = "home") -> bytes:
               flex-direction: column;
             }
             .gallery-heading-actions { width: 100%; }
-            .filter-summary {
-              align-items: stretch;
-              gap: 10px;
-              grid-template-columns: 1fr;
-              padding: 11px 12px;
-            }
-            .mode-copy {
-              display: block;
-            }
-            .mode-option {
-              flex-direction: column;
-              font-size: 10px;
-              gap: 4px;
-              justify-content: center;
-              padding: 5px 3px;
-              text-align: center;
-            }
-            .mode-icon { height: 30px; width: 30px; }
             .latest-frame { min-height: 220px; }
             .capture-browser {
               gap: 11px 8px;
@@ -1026,6 +939,7 @@ def render_page(page_name: str = "home") -> bytes:
             .detail { grid-template-columns: 1fr; gap: 3px; }
           }
           .live-preview { margin: 0 0 14px; }
+          .live-preview .status:not(:empty) { margin-bottom: 8px; }
           .live-preview img {
             display: block;
             width: 100%;
@@ -1084,7 +998,7 @@ def render_page(page_name: str = "home") -> bytes:
                     </svg>
                   </span>
                 </button>
-                <span class="visually-hidden" id="shutter-mode-description">Checking photo filter</span>
+                <span class="visually-hidden" id="shutter-mode-description" aria-live="polite">Checking photo filter</span>
                 <button class="button record" id="record-button" type="button"
                         aria-label="Record 10s" title="Record 10s">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1094,31 +1008,6 @@ def render_page(page_name: str = "home") -> bytes:
                     <circle cx="12" cy="5" r="3"></circle>
                   </svg>
                 </button>
-              </div>
-            </div>
-            <div class="filter-summary warning" id="filter-summary" aria-live="polite">
-              <div class="mode-copy">
-                <span class="eyebrow">Current photo mode</span>
-              </div>
-              <div class="mode-options" role="list" aria-label="Available photo modes">
-                <div class="mode-option" data-filter="black_and_white" role="listitem">
-                  <span class="mode-icon">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 4a8 8 0 0 1 0 16Z"></path></svg>
-                  </span>
-                  <span>Black &amp; white</span>
-                </div>
-                <div class="mode-option" data-filter="normal" role="listitem">
-                  <span class="mode-icon">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></svg>
-                  </span>
-                  <span>Normal</span>
-                </div>
-                <div class="mode-option" data-filter="cool" role="listitem">
-                  <span class="mode-icon">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4 6l16 12M20 6 4 18M8.5 4 12 6l3.5-2M8.5 20l3.5-2 3.5 2M3.5 10 7 12l-3.5 2M20.5 10 17 12l3.5 2"></path></svg>
-                  </span>
-                  <span>Cool</span>
-                </div>
               </div>
             </div>
             <div class="live-preview" id="live-preview-panel" hidden>
@@ -1168,8 +1057,6 @@ def render_page(page_name: str = "home") -> bytes:
           const shutterMode = document.getElementById("shutter-mode");
           const shutterModeDescription = document.getElementById("shutter-mode-description");
           const recordButton = document.getElementById("record-button");
-          const filterSummary = document.getElementById("filter-summary");
-          const modeOptions = Array.from(document.querySelectorAll(".mode-option"));
           let captureImages = [];
           const loadedThumbnailPaths = new Set();
           const filterExports = new Map();
@@ -1603,7 +1490,6 @@ def render_page(page_name: str = "home") -> bytes:
             const previousPath = previousSelection && previousSelection.relative_path;
             captureImages = images;
             indexLookFamilies(images);
-            filterSummary.hidden = !previewRequested && images.length > 0;
             totalCaptureCount = Number.isFinite(options.totalImages) ? options.totalImages : images.length;
             if (Number.isFinite(options.selectedIndex)) {
               selectedCaptureIndex = clampCaptureIndex(options.selectedIndex, captureImages);
@@ -1711,23 +1597,16 @@ def render_page(page_name: str = "home") -> bytes:
             const label = activeFilter.label || "Normal";
             const activeFilterId = activeFilter.id || "normal";
             const warning = Boolean(details.using_fallback || details.stale || !details.ok);
-            filterSummary.className = warning ? "filter-summary warning" : "filter-summary";
             const summary = warning
               ? details.error || "Filter switch unavailable; using Normal"
               : `Current mode: ${label}`;
             const modeLabel = warning ? `Current photo mode: ${label}. ${summary}` : `Current photo mode: ${label}`;
-            filterSummary.title = summary;
-            filterSummary.setAttribute("aria-label", modeLabel);
             shutterMode.dataset.filter = ["cool", "wes_anderson", "wes_rose"].includes(activeFilterId)
               ? "cool"
               : activeFilterId === "black_and_white" ? "black_and_white" : "normal";
             shutterMode.toggleAttribute("data-fallback", warning);
+            if (!captureButton.disabled) captureButton.title = `Take Photo · ${modeLabel}`;
             if (shutterModeDescription.textContent !== modeLabel) shutterModeDescription.textContent = modeLabel;
-            modeOptions.forEach((option) => {
-              const active = option.dataset.filter === activeFilterId;
-              option.classList.toggle("active", active);
-              option.setAttribute("aria-current", active ? "true" : "false");
-            });
           }
 
           async function refreshImages(options = {}) {
@@ -1813,7 +1692,6 @@ def render_page(page_name: str = "home") -> bytes:
 
           function setPreviewMode(active, error = "") {
             previewRequested = active;
-            filterSummary.hidden = !active && captureImages.length > 0;
             latestFrame.hidden = active;
             captureInfo.hidden = active;
             livePreviewPanel.hidden = !active && !error;
@@ -1909,7 +1787,7 @@ def render_page(page_name: str = "home") -> bytes:
               captureButton.disabled = false;
               recordButton.disabled = wasRecordDisabled;
               captureButton.setAttribute("aria-label", "Take Photo");
-              captureButton.title = "Take Photo";
+              captureButton.title = `Take Photo · ${shutterModeDescription.textContent}`;
             }
           }
 

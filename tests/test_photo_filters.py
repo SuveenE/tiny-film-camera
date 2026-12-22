@@ -216,14 +216,21 @@ class PhotoFiltersTest(unittest.TestCase):
         self.assertEqual(captured_settings[0].photo_filter, "black_and_white")
         self.assertEqual(item["photo_filter"]["id"], "black_and_white")
 
-    def test_web_page_shows_color_coded_filter_modes(self) -> None:
+    def test_web_page_shows_filter_on_shutter_without_a_separate_mode_row(self) -> None:
         page = web.render_page().decode("utf-8")
 
         self.assertIn("Current photo mode", page)
         self.assertIn('data-filter="black_and_white"', page)
         self.assertIn('data-filter="normal"', page)
         self.assertIn('data-filter="cool"', page)
-        self.assertIn("option.dataset.filter === activeFilterId", page)
+        self.assertIn('id="shutter-mode"', page)
+        self.assertIn('aria-describedby="shutter-mode-description"', page)
+        self.assertIn("shutterMode.dataset.filter", page)
+        self.assertIn('shutterMode.toggleAttribute("data-fallback", warning)', page)
+        self.assertIn("shutterModeDescription.textContent = modeLabel", page)
+        self.assertNotIn('id="filter-summary"', page)
+        self.assertNotIn('class="mode-options"', page)
+        self.assertNotIn("filterSummary", page)
 
     def test_web_page_uses_a_stable_preview_and_multi_item_gallery(self) -> None:
         page = web.render_page().decode("utf-8")
