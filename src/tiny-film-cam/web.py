@@ -514,21 +514,20 @@ def render_page(page_name: str = "home") -> bytes:
           .preview-button[data-active] .preview-dot { display: none; }
           .preview-button[data-active] .preview-stop { display: inline; }
           .camera-actions .primary {
-            position: relative;
+            justify-content: space-between;
+            padding-inline: 12px 10px;
             background: #b83b28;
           }
           .shutter-mode {
-            position: absolute;
-            inset-inline-end: 11px;
-            top: 50%;
-            transform: translateY(-50%);
             display: grid;
+            flex: none;
             place-items: center;
-            border-inline-start: 1px solid rgba(255, 231, 216, 0.55);
-            padding-inline-start: 8px;
-            height: 20px;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
           }
           .camera-actions .primary .shutter-mode svg {
+            color: inherit;
             width: 16px;
             height: 16px;
           }
@@ -606,14 +605,17 @@ def render_page(page_name: str = "home") -> bytes:
             stroke-width: 1.9;
             width: 19px;
           }
+          .shutter-mode[data-filter="black_and_white"],
           [data-filter="black_and_white"] .mode-icon {
             background: #34343a;
             color: #fff;
           }
+          .shutter-mode[data-filter="normal"],
           [data-filter="normal"] .mode-icon {
             background: #ffe1a0;
             color: #9a5d00;
           }
+          .shutter-mode[data-filter="cool"],
           [data-filter="cool"] .mode-icon {
             background: #dce9ff;
             color: #285ba9;
