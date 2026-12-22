@@ -13,9 +13,13 @@ def metadata_path_for(capture_path: Path) -> Path:
 def write_photo_filter_metadata(
     capture_path: Path,
     photo_filter: PhotoFilterName,
+    *,
+    variant_of: str | None = None,
 ) -> Path:
     metadata_path = metadata_path_for(capture_path)
-    payload = {"photo_filter": photo_filter_details(photo_filter)}
+    payload: dict[str, object] = {"photo_filter": photo_filter_details(photo_filter)}
+    if variant_of is not None:
+        payload["filter_variant_of"] = variant_of
     tmp_path = metadata_path.with_name(f".{metadata_path.name}.tmp")
     tmp_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
     tmp_path.replace(metadata_path)

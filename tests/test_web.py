@@ -130,6 +130,27 @@ class CaptureMediaServerTest(unittest.TestCase):
         connection.close()
         return result
 
+    def test_filter_variants_require_a_photo_and_explicit_action(self) -> None:
+        url = "/api/filter-variants/2026-08-10/clip.mp4"
+        self.assertEqual(self.request("POST", path=url)[0], 403)
+        self.assertEqual(self.request("POST", {"X-Tiny-Film-Filter-Variants": "1"}, url)[0], 404)
+
+    def test_filter_variants_save_and_list_two_new_copies(self) -> None:
+        from PIL import Image
+        from capture_metadata import write_photo_filter_metadata
+
+        photo = self.capture_path.with_name("photo.jpg")
+        Image.new("RGB", (10, 10), (15, 170, 240)).save(photo)
+        write_photo_filter_metadata(photo, "normal")
+        url = "/api/filter-variants/2026-08-10/photo.jpg"
+        headers = {"X-Tiny-Film-Filter-Variants": "1"}
+        status, _, body = self.request("POST", headers, url)
+        self.assertEqual(status, 200)
+        looks = json.loads(body)["images"]
+        self.assertEqual([item["photo_filter"]["id"] for item in looks], ["black_and_white", "normal", "cool"])
+        self.assertEqual(json.loads(self.request("POST", headers, url)[2])["images"], looks)
+        self.assertEqual(len(list(photo.parent.glob("photo*.jpg"))), 3)
+
     def test_preview_returns_an_uncached_jpeg_on_opt_in(self) -> None:
         with patch.object(web.LivePreview, "frame", return_value=b"preview-jpeg"):
             status, headers, body = self.request(

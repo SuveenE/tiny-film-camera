@@ -112,6 +112,16 @@ on the left to return to live preview. The film-camera icon on the right
 records a 10-second clip. Preview pauses while the camera is busy or the
 page is in the background. Captures are saved under `data/captures/`.
 
+When reviewing a photo, tap **Save all 3 looks** below it or in the full
+gallery. It saves Black & white, Normal, and Cool from the same frame without
+retaking or replacing the original. Repeating the action reuses existing
+copies. Older Normal photos still work; older filtered photos need a saved
+ungraded original. New filtered shots retain a hidden color JPEG for this
+feature, which uses extra storage. Set
+`TINY_FILM_CAPTURE_KEEP_FILTER_SOURCE=false` to skip that extra file. Looks
+share the shot's original exposure and white balance; they don't reproduce
+changes the switch would have made to the camera before capture.
+
 <p align="center">
   <a href="assets/web-app.jpg">
     <img src="assets/web-app.jpg" alt="Tiny Film Camera web app showing capture controls, photo modes, battery level, and gallery" width="252" />

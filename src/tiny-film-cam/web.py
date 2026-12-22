@@ -10,6 +10,7 @@ from email.utils import formatdate
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from battery import battery_status_from_cache
@@ -24,6 +25,12 @@ from camera import (
     record_video,
     video_poster_path,
     video_settings_from_env,
+)
+from filter_variants import (
+    FilterVariantsUnavailable,
+    filter_source_path,
+    save_filter_variants,
+    ungraded_source,
 )
 from live_preview import LivePreview
 from photo_filters import (
@@ -151,7 +158,9 @@ def build_capture_image(project_root: Path, image_path: Path) -> dict[str, objec
     if media_type_for(image_path) == "video" and poster_path.is_file():
         poster_relative_path = poster_path.resolve().relative_to(root).as_posix()
         poster_url = f"/image/captures/{quote(poster_relative_path)}"
+    can_export = media_type_for(image_path) == "image" and ungraded_source(image_path, metadata) is not None
     return {
+        "filter_variants_url": f"/api/filter-variants/{quote(relative_path)}" if can_export else None,
         "filename": image_path.name,
         "relative_path": relative_path,
         "media_type": media_type_for(image_path),
@@ -218,6 +227,8 @@ def delete_capture_image(
     image_path.unlink()
     if media_type_for(image_path) == "video":
         video_poster_path(image_path).unlink(missing_ok=True)
+    else:
+        filter_source_path(image_path).unlink(missing_ok=True)
     delete_capture_metadata(image_path)
     remove_empty_capture_dirs(project_root, image_path.parent)
     return {
@@ -708,6 +719,22 @@ def render_page(page_name: str = "home") -> bytes:
             align-items: center;
             gap: 8px;
           }
+          .filter-export {
+            grid-column: 1 / -1;
+            display: grid;
+            gap: 6px;
+            justify-items: start;
+          }
+          .filter-export .button {
+            min-height: 44px;
+            white-space: normal;
+            text-align: left;
+          }
+          .filter-export .status:empty { display: none; }
+          .gallery-item .filter-export .button {
+            font-size: 11px;
+            padding-inline: 8px;
+          }
           a.icon-button,
           button.icon-button {
             appearance: none;
@@ -980,6 +1007,7 @@ def render_page(page_name: str = "home") -> bytes:
           const modeOptions = Array.from(document.querySelectorAll(".mode-option"));
           let captureImages = [];
           const loadedThumbnailPaths = new Set();
+          const filterExports = new Map();
           let totalCaptureCount = 0;
           let selectedCaptureIndex = 0;
           let renderedCaptureKey = "";
@@ -1087,6 +1115,57 @@ def render_page(page_name: str = "home") -> bytes:
             });
             controls.append(downloadLink, deleteButton);
             captureInfo.append(text, controls);
+            if (!isGalleryPage && image.filter_variants_url) captureInfo.appendChild(makeFilterExport(image));
+          }
+
+          function makeFilterExport(image) {
+            const action = document.createElement("div");
+            action.className = "filter-export";
+            const button = document.createElement("button");
+            button.className = "button";
+            button.type = "button";
+            button.textContent = "Save all 3 looks";
+            if (isGalleryPage) {
+              button.setAttribute("aria-label", `Save all 3 looks for ${image.filename}`);
+            }
+            const status = document.createElement("p");
+            status.className = "status";
+            status.setAttribute("role", "status");
+            const path = image.relative_path;
+            action.dataset.filterExportPath = path;
+            const update = (syncMounted = false) => {
+              const state = filterExports.get(path);
+              const actions = syncMounted
+                ? [action, ...document.querySelectorAll("[data-filter-export-path]")]
+                : [action];
+              for (const current of actions) {
+                if (current.dataset.filterExportPath !== path) continue;
+                current.querySelector("button").disabled = Boolean(state?.saving);
+                current.querySelector(".status").textContent = state?.message || "";
+              }
+            };
+            action.append(button, status);
+            update();
+            button.addEventListener("click", async () => {
+              if (filterExports.get(path)?.saving) return;
+              filterExports.set(path, { saving: true, message: "Saving looks…" });
+              update(true);
+              try {
+                const response = await fetch(image.filter_variants_url, {
+                  method: "POST",
+                  headers: { "X-Tiny-Film-Filter-Variants": "1" },
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || "Could not save the looks.");
+                filterExports.set(path, { message: "All 3 looks are in the gallery." });
+                update(true);
+                refreshImages().catch(() => {});
+              } catch (error) {
+                filterExports.set(path, { message: error.message || "Could not save the looks." });
+                update(true);
+              }
+            });
+            return action;
           }
 
           function renderMediaError(image) {
@@ -1237,6 +1316,7 @@ def render_page(page_name: str = "home") -> bytes:
                 latestFrame.scrollIntoView({ block: "center" });
               });
               item.appendChild(previewButton);
+              if (isGalleryPage && image.filter_variants_url) item.appendChild(makeFilterExport(image));
               fragment.appendChild(item);
             });
             captureBrowser.appendChild(fragment);
@@ -1706,6 +1786,7 @@ def parse_byte_range_header(
 
 def build_handler(project_root: Path, port: int):
     live_preview = LivePreview(project_root)
+    filter_export_lock = Lock()
 
     class TinyFilmHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1945,6 +2026,39 @@ def build_handler(project_root: Path, port: int):
                         extra_headers={"Cross-Origin-Resource-Policy": "same-origin"},
                     )
                 return
+            if request_path.startswith("/api/filter-variants/"):
+                if self.headers.get("X-Tiny-Film-Filter-Variants") != "1":
+                    self._send_json(
+                        {"error": "Save looks from the camera page."},
+                        status=HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                relative_path = request_path[len("/api/filter-variants/") :]
+                if not filter_export_lock.acquire(blocking=False):
+                    self._send_json(
+                        {"error": "Another photo is being updated. Try again shortly."},
+                        status=HTTPStatus.CONFLICT,
+                    )
+                    return
+                try:
+                    image_path = get_capture_image_by_relative_path(project_root, relative_path)
+                    if image_path is None or media_type_for(image_path) != "image":
+                        self._send_json({"error": "Photo not found."}, status=HTTPStatus.NOT_FOUND)
+                        return
+                    paths = save_filter_variants(image_path, capture_settings_from_env(project_root).quality)
+                    images = [build_capture_image(project_root, path) for path in paths]
+                except (FilterVariantsUnavailable, FileExistsError) as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.CONFLICT)
+                except (OSError, ValueError):
+                    self._send_json(
+                        {"error": "Could not save the looks. Check the photo and available storage."},
+                        status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                    )
+                else:
+                    self._send_json({"images": images})
+                finally:
+                    filter_export_lock.release()
+                return
             if request_path == "/api/capture":
                 try:
                     image = capture_from_web(project_root)
@@ -1998,7 +2112,8 @@ def build_handler(project_root: Path, port: int):
             if request_path.startswith("/api/captures/"):
                 relative_path = request_path[len("/api/captures/") :]
                 try:
-                    deleted = delete_capture_image(project_root, relative_path)
+                    with filter_export_lock:
+                        deleted = delete_capture_image(project_root, relative_path)
                 except OSError as exc:
                     self._send_json(
                         {"ok": False, "error": f"Delete failed: {exc}"},
