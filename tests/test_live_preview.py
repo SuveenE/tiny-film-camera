@@ -53,6 +53,12 @@ class LivePreviewTest(unittest.TestCase):
         self.assertTrue(self.closed.wait(4))
         self.assertEqual(list(self.preview.output_dir.glob("*.jpg")), [])
 
+    def test_first_request_survives_startup_longer_than_idle_deadline(self) -> None:
+        with patch("live_preview.PREVIEW_IDLE_SECONDS", 0):
+            self.assertEqual(self.preview.frame(), b"frame 0")
+            self.assertTrue(self.closed.wait(1))
+            self.assertEqual(self.opened, 1)
+
     def test_capture_preempts_preview_and_preview_can_resume(self) -> None:
         self.preview.frame()
         capturing = Event()

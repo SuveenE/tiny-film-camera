@@ -37,6 +37,7 @@ PREVIEW_FPS = 20
 BURST_IDLE_SECONDS = 8.0
 PREVIEW_IDLE_SECONDS = 2.0
 PREVIEW_WAIT_SECONDS = 2.5
+FIRST_FRAME_WAIT_SECONDS = 8.0
 
 
 @contextmanager
@@ -116,6 +117,7 @@ class LivePreview:
         self._condition = Condition()
         self._worker: Thread | None = None
         self._last_request = 0.0
+        self._waiting = 0
         self._frame: bytes | None = None
         self._frame_time = 0.0
         self._error: CameraCaptureError | None = None
@@ -189,10 +191,17 @@ class LivePreview:
             self._start()
             self._condition.notify_all()
             worker = self._worker
-            self._condition.wait_for(
-                lambda: self._worker is not worker or self._frame_time >= now,
-                timeout=PREVIEW_WAIT_SECONDS,
-            )
+            # Importing Picamera2 on a cold Zero can outlast the preview idle timer.
+            timeout = FIRST_FRAME_WAIT_SECONDS if self._frame is None else PREVIEW_WAIT_SECONDS
+            self._waiting += 1
+            try:
+                self._condition.wait_for(
+                    lambda: self._worker is not worker or self._frame_time >= now,
+                    timeout=timeout,
+                )
+            finally:
+                self._waiting -= 1
+                self._last_request = monotonic()
             if self._worker is not worker and self._error is not None:
                 raise self._error
             if self._worker is worker and self._frame is not None and self._frame_time >= now:
@@ -229,7 +238,7 @@ class LivePreview:
             with self._condition:
                 now = monotonic()
                 shot = self._shot
-                live = now - self._last_request < PREVIEW_IDLE_SECONDS
+                live = self._waiting > 0 or now - self._last_request < PREVIEW_IDLE_SECONDS
                 if shot is not None:
                     if not warm:
                         return
