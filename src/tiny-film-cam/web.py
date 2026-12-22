@@ -35,6 +35,8 @@ from filter_variants import (
     ungraded_source,
 )
 from live_preview import LivePreview
+import shutter_bridge
+from thumbnails import thumbnail
 from photo_filters import (
     photo_filter_status_from_cache,
     selected_photo_filter_from_cache,
@@ -174,6 +176,7 @@ def build_capture_image(project_root: Path, image_path: Path) -> dict[str, objec
         "relative_path": relative_path,
         "media_type": media_type_for(image_path),
         "view_url": f"/image/captures/{quote(relative_path)}",
+        "thumbnail_url": f"/thumbnail/{quote(relative_path)}" if media_type_for(image_path) == "image" else None,
         "download_url": f"/download/captures/{quote(relative_path)}",
         "delete_url": f"/api/captures/{quote(relative_path)}",
         "modified_unix": stat.st_mtime,
@@ -215,12 +218,12 @@ def related_looks(
     return extra
 
 
-def capture_from_web(project_root: Path) -> dict[str, object]:
+def capture_from_web(project_root: Path, owner: LivePreview | None = None) -> dict[str, object]:
     settings = replace(
         capture_settings_from_env(project_root),
         photo_filter=selected_photo_filter_from_cache(project_root),
     )
-    output_path = capture_photo(settings)
+    output_path = owner.capture(settings)[0] if owner else capture_photo(settings)
     try:
         output_path.relative_to(captures_root(project_root))
     except ValueError as exc:
@@ -1289,7 +1292,7 @@ def render_page(page_name: str = "home") -> bytes:
                 const thumb = document.createElement("span");
                 thumb.className = "look-thumb";
                 const photo = document.createElement("img");
-                photo.src = `${item.view_url}?v=${encodeURIComponent(item.modified_unix || "")}`;
+                photo.src = item.thumbnail_url;
                 photo.alt = "";
                 photo.decoding = "async";
                 thumb.appendChild(photo);
@@ -1338,6 +1341,7 @@ def render_page(page_name: str = "home") -> bytes:
           }
 
           function renderSelectedCapture(force = false) {
+            if (isGalleryPage || previewRequested) return;
             if (!captureImages.length) {
               renderedCaptureKey = "";
               delete latestFrame.dataset.media;
@@ -1422,8 +1426,7 @@ def render_page(page_name: str = "home") -> bytes:
               const loadThumbnail = () => {
                 if (thumbnailLoaded || image.media_type === "video") return;
                 const thumbnail = document.createElement("img");
-                const viewUrl = image.view_url || image.download_url || "";
-                thumbnail.src = `${viewUrl}?v=${encodeURIComponent(image.modified_unix || "")}`;
+                thumbnail.src = image.thumbnail_url;
                 thumbnail.alt = "";
                 thumbnail.decoding = "async";
                 thumb.replaceChildren(thumbnail);
@@ -1441,8 +1444,7 @@ def render_page(page_name: str = "home") -> bytes:
                 thumb.append(videoTile, badge);
               } else if (thumbnailLoaded) {
                 const thumbnail = document.createElement("img");
-                const viewUrl = image.view_url || image.download_url || "";
-                thumbnail.src = `${viewUrl}?v=${encodeURIComponent(image.modified_unix || "")}`;
+                thumbnail.src = image.thumbnail_url;
                 thumbnail.alt = "";
                 thumbnail.loading = "lazy";
                 thumbnail.decoding = "async";
@@ -1471,8 +1473,8 @@ def render_page(page_name: str = "home") -> bytes:
                   window.open(image.view_url, "_blank", "noopener");
                   return;
                 }
-                setPreviewMode(false);
                 selectCapture(index);
+                setPreviewMode(false);
                 latestFrame.scrollIntoView({ block: "center" });
               });
               item.appendChild(previewButton);
@@ -1701,10 +1703,52 @@ def render_page(page_name: str = "home") -> bytes:
             livePreviewButton.setAttribute("aria-label", label);
             livePreviewButton.title = label;
             if (active) {
+              latestFrame.querySelector("video")?.pause();
               startPreviewPolling();
             } else {
               stopPreviewPolling();
               setLiveStatus(error);
+              renderSelectedCapture();
+            }
+          }
+
+          async function readPreviewStream(body, show) {
+            const reader = body.getReader();
+            let header = "", frame = null, offset = 0, received = false;
+            // Some browsers buffer multipart fetches until the connection closes.
+            const timeout = setTimeout(() => reader.cancel().catch(() => {}), 3000);
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) return received;
+                // A read may split a header or contain several complete JPEGs.
+                let i = 0;
+                while (i < value.length) {
+                  if (!frame) {
+                    header += String.fromCharCode(value[i++]);
+                    if (header.length > 256) throw new Error("Invalid preview header");
+                    if (!header.endsWith("\\r\\n\\r\\n")) continue;
+                    const size = Number(header.match(/Content-Length: ([0-9]+)/i)?.[1]);
+                    if (!size || size > 512 * 1024) throw new Error("Invalid preview size");
+                    frame = new Uint8Array(size);
+                    header = "";
+                    offset = 0;
+                  }
+                  const count = Math.min(frame.length - offset, value.length - i);
+                  frame.set(value.subarray(i, i + count), offset);
+                  i += count;
+                  offset += count;
+                  if (offset === frame.length) {
+                    if (!received) clearTimeout(timeout);
+                    received = true;
+                    show(new Blob([frame], { type: "image/jpeg" }));
+                    frame = null;
+                  }
+                }
+              }
+            } finally {
+              clearTimeout(timeout);
+              await reader.cancel().catch(() => {});
             }
           }
 
@@ -1713,10 +1757,25 @@ def render_page(page_name: str = "home") -> bytes:
             const controller = new AbortController();
             liveController = controller;
             setLiveStatus("Starting live preview...");
+            let streaming = typeof ReadableStream !== "undefined" && "body" in Response.prototype;
+            let pending = null;
+            function show(frame) {
+              if (liveController !== controller) return;
+              if (!pending) requestAnimationFrame(() => {
+                if (liveController !== controller || !pending) return;
+                const previousUrl = liveFrameUrl;
+                liveFrameUrl = URL.createObjectURL(pending);
+                pending = null;
+                livePreviewImage.src = liveFrameUrl;
+                livePreviewImage.hidden = false;
+                setLiveStatus("Live · framing only (no photo filter)");
+                if (previousUrl) URL.revokeObjectURL(previousUrl);
+              });
+              pending = frame;
+            }
             while (liveController === controller) {
-              let delay = 150;
               try {
-                const response = await fetch("/api/preview-frame", {
+                const response = await fetch(streaming ? "/api/preview-stream" : "/api/preview-frame", {
                   method: "POST",
                   headers: { "X-Tiny-Film-Preview": "1" },
                   cache: "no-store",
@@ -1724,28 +1783,29 @@ def render_page(page_name: str = "home") -> bytes:
                 });
                 if (response.status === 409) {
                   if (liveController !== controller) return;
+                  pending = null;
                   clearLiveFrame();
                   setLiveStatus("Waiting for the camera. Preview resumes when it is free.");
-                  delay = 500;
+                  await new Promise((resolve) => setTimeout(resolve, 500));
+                } else if (streaming && response.status === 404) {
+                  streaming = false;
                 } else if (!response.ok) {
                   const data = await response.json().catch(() => ({}));
                   throw new Error(data.error || "Live preview is unavailable.");
+                } else if (streaming) {
+                  streaming = await readPreviewStream(response.body, show);
                 } else {
-                  const frame = await response.blob();
-                  if (liveController !== controller) return;
-                  const previousUrl = liveFrameUrl;
-                  liveFrameUrl = URL.createObjectURL(frame);
-                  livePreviewImage.src = liveFrameUrl;
-                  livePreviewImage.hidden = false;
-                  setLiveStatus("Live · framing only (no photo filter)");
-                  if (previousUrl) URL.revokeObjectURL(previousUrl);
+                  show(await response.blob());
                 }
               } catch (error) {
                 if (liveController !== controller) return;
+                if (streaming) {
+                  streaming = false;
+                  continue;
+                }
                 setPreviewMode(false, error instanceof Error ? error.message : "Live preview is unavailable.");
                 return;
               }
-              await new Promise((resolve) => setTimeout(resolve, delay));
             }
           }
 
@@ -1945,8 +2005,8 @@ def parse_byte_range_header(
     return max(0, file_size - suffix_length), file_size - 1
 
 
-def build_handler(project_root: Path, port: int):
-    live_preview = LivePreview(project_root)
+def build_handler(project_root: Path, port: int, live_preview: LivePreview | None = None):
+    live_preview = live_preview or LivePreview(project_root)
     filter_export_lock = Lock()
 
     class TinyFilmHandler(BaseHTTPRequestHandler):
@@ -2110,6 +2170,19 @@ def build_handler(project_root: Path, port: int):
                 self._serve_latest_image(include_body=True)
                 return
 
+            if request_path.startswith("/thumbnail/"):
+                path = get_capture_image_by_relative_path(project_root, request_path[len("/thumbnail/"):])
+                if path is None or media_type_for(path) != "image":
+                    self.send_error(HTTPStatus.NOT_FOUND, "Photo not found")
+                    return
+                try:
+                    body = thumbnail(path)
+                except (OSError, ValueError):
+                    self.send_error(HTTPStatus.NOT_FOUND, "Thumbnail unavailable")
+                else:
+                    self._send_bytes(body, "image/jpeg")
+                return
+
             if request_path.startswith("/image/captures/"):
                 relative_path = request_path[len("/image/captures/") :]
                 image_path = get_capture_media_by_relative_path(
@@ -2163,9 +2236,36 @@ def build_handler(project_root: Path, port: int):
                 return
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
+        def _stream_preview(self, first: bytes) -> None:
+            self.close_connection = True
+            try:
+                # A slow phone must not collect seconds of stale frames.
+                self.connection.settimeout(2)
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * 1024)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Connection", "close")
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                self.end_headers()
+                frame = first
+                while True:
+                    header = (
+                        "--frame\r\nContent-Type: image/jpeg\r\n"
+                        f"Content-Length: {len(frame)}\r\n\r\n"
+                    ).encode("ascii")
+                    self.wfile.write(header + frame + b"\r\n")
+                    try:
+                        frame = live_preview.frame()
+                    except CameraCaptureError:
+                        self.wfile.write(b"--frame--\r\n")
+                        return
+            except OSError:
+                return
+
         def do_POST(self) -> None:
             request_path = self.path.split("?", 1)[0]
-            if request_path == "/api/preview-frame":
+            if request_path in ("/api/preview-frame", "/api/preview-stream"):
                 # A same-origin script can set this header; an embedded image
                 # or cross-site form cannot. This service has no CORS support.
                 if self.headers.get("X-Tiny-Film-Preview") != "1":
@@ -2181,6 +2281,9 @@ def build_handler(project_root: Path, port: int):
                 except CameraCaptureError as exc:
                     self._send_json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
                 else:
+                    if request_path == "/api/preview-stream":
+                        self._stream_preview(frame)
+                        return
                     self._send_bytes(
                         frame, "image/jpeg",
                         extra_headers={"Cross-Origin-Resource-Policy": "same-origin"},
@@ -2221,7 +2324,7 @@ def build_handler(project_root: Path, port: int):
                 return
             if request_path == "/api/capture":
                 try:
-                    image = capture_from_web(project_root)
+                    image = capture_from_web(project_root, live_preview)
                 except CameraUnavailableError as exc:
                     self._send_json(
                         {"ok": False, "error": f"Capture failed: {exc}"},
@@ -2308,17 +2411,20 @@ def main() -> None:
     args = parse_args()
     project_root = args.project_root.expanduser().resolve()
     captures_root(project_root).mkdir(parents=True, exist_ok=True)
+    owner = LivePreview(project_root)
     server = ThreadingHTTPServer(
         (args.host, args.port),
-        build_handler(project_root, args.port),
+        build_handler(project_root, args.port, owner),
     )
     print(f"Tiny Film web app: http://{args.host}:{args.port}")
     try:
-        server.serve_forever(poll_interval=0.5)
+        with shutter_bridge.serve(project_root, owner.capture):
+            server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        owner.close()
 
 
 if __name__ == "__main__":

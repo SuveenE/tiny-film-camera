@@ -279,6 +279,7 @@ class ShutterDaemonTest(unittest.TestCase):
             patch.dict(sys.modules, {"gpiozero": fake_gpiozero}),
             patch.object(sys, "argv", ["shutter_daemon.py", "--no-buzzer"]),
             patch.object(shutter_daemon, "ShutterBuzzer", return_value=buzzer),
+            patch.object(shutter_daemon, "capture_if_available", return_value=None),
             patch.object(
                 shutter_daemon, "capture_photos", return_value=[photo_path]
             ) as capture_photos,

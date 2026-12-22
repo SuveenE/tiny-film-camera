@@ -387,8 +387,14 @@ def _image_from_picamera_frame(frame):
     from PIL import Image
 
     # Picamera2's RGB888 stream is B, G, R byte order in NumPy arrays.
-    rgb_frame = frame[:, :, [2, 1, 0]]
-    return Image.fromarray(rgb_frame, "RGB")
+    height, width, _ = frame.shape
+    if frame.flags.c_contiguous:
+        try:
+            return Image.frombytes("RGB", (width, height), frame, "raw", "BGR")
+        except TypeError:
+            # Older Raspberry Pi OS Pillow builds require an immutable buffer.
+            pass
+    return Image.frombytes("RGB", (width, height), frame.tobytes(), "raw", "BGR")
 
 
 def _camera_controls(settings: "CaptureSettings | VideoSettings") -> dict[str, object]:
@@ -480,7 +486,12 @@ def _capture_and_save_image(
     if on_captured is not None:
         on_captured()
     image = _image_from_picamera_frame(frame)
-    del frame  # Release the full sensor array before allocating graded pixels.
+    del frame
+    save_photo(image, settings, output_path)
+
+
+def save_photo(image, settings: CaptureSettings, output_path: Path) -> None:
+    """One pixel and JPEG pipeline for both the direct and warm camera paths."""
     image = _rotate_image(image, settings.rotation)
     if settings.keep_original:
         # Lossless, ungraded ISP output from this exact frame (not sensor RAW).
@@ -493,11 +504,7 @@ def _capture_and_save_image(
         save_jpeg(source, image, max(95, settings.quality))
     try:
         image = apply_photo_filter(image, settings.photo_filter)
-        image.save(
-            output_path,
-            format="JPEG",
-            quality=_normalized_quality(settings.quality),
-        )
+        save_jpeg(output_path, image, _normalized_quality(settings.quality))
         write_photo_filter_metadata(output_path, settings.photo_filter)
     except Exception:
         if source is not None:

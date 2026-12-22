@@ -296,6 +296,7 @@ class CameraRotationTest(unittest.TestCase):
                 side_effect=lambda frame: events.append("processed") or image,
             ),
             patch.object(camera, "_rotate_image", return_value=image),
+            patch.object(camera, "save_jpeg", side_effect=image.save),
             patch.object(
                 camera,
                 "apply_photo_filter",
