@@ -81,7 +81,7 @@ class WarmCamera:
         self.root = project_root
         self.settings = capture_settings_from_env(project_root)
         self.encoder = None
-        self.hardware = self.settings.rotation == 0 and env_bool("TINY_FILM_MJPEG_HARDWARE", True)
+        self.hardware = self.settings.rotation == 0 and env_bool("TINY_FILM_MJPEG_HARDWARE", False)
         self.last_check = 0.0
         self.controls = _camera_controls(self.selected())
         self.ready_since = 0.0

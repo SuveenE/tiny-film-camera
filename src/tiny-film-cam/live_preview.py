@@ -169,13 +169,18 @@ class LivePreview:
             frame = shot.result.result()
             if frame is None:
                 return capture_photos(settings, on_captured)
-            if on_captured:
-                on_captured()
-            path = _output_path(settings)
-            image = _image_from_picamera_frame(frame)
-            del frame, shot
-            save_photo(image, settings, path)
-            return [path]
+            try:
+                if on_captured:
+                    on_captured()
+                path = _output_path(settings)
+                image = _image_from_picamera_frame(frame)
+                del frame, shot
+                save_photo(image, settings, path)
+                return [path]
+            finally:
+                with self._condition:
+                    self._keep_until = monotonic() + BURST_IDLE_SECONDS
+                    self._condition.notify_all()
 
     def frame(self) -> bytes:
         with self._condition:
@@ -251,7 +256,8 @@ class LivePreview:
                     }
                     if "AfState" in metadata:
                         self.last_metadata["AfState"] = int(metadata["AfState"])
-                    self._keep_until = monotonic() + BURST_IDLE_SECONDS
+                    # A filtered save can take longer than the entire idle window.
+                    self._keep_until = float("inf")
                     shot.result.set_result(array)
                     del array, shot
                 except Exception as exc:

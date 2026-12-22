@@ -57,6 +57,9 @@ and edge measurements for large changes. These checks cannot prove equal
 focus or exposure. Before deploying, inspect a real matched pair at full
 resolution under both bright and dim light.
 
-To disable the hardware encoder only, set `TINY_FILM_MJPEG_HARDWARE=0` in
-`.env` and restart the web service. Rotated previews use software encoding.
-The setting does not affect the saved photo.
+The viewfinder uses software JPEG by default. The Zero 2 W in the test
+timed out waiting for hardware MJPEG with both camera streams active.
+To try the encoder on other hardware, set `TINY_FILM_MJPEG_HARDWARE=1`
+in `.env` and restart the web service. Rotated previews always use software.
+This setting has no effect on saved photos. The camera stays warm for eight
+seconds after saving a still, even when applying a filter takes longer.

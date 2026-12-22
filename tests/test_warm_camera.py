@@ -114,6 +114,32 @@ class WarmTest(unittest.TestCase):
             wait.assert_not_called()
         self.assertEqual(sensor.controls[0]["ExposureValue"], 0.0)
 
+    def test_slow_save_keeps_camera_until_idle_after_completion(self):
+        started, release = Event(), Event()
+
+        def delay_save(*args):
+            started.set()
+            release.wait(3)
+
+        with (
+            patch("live_preview.BURST_IDLE_SECONDS", 0.05),
+            patch("live_preview.save_photo", side_effect=delay_save),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            job = pool.submit(self.live.capture, self.settings)
+            self.assertTrue(started.wait(2))
+            worker = self.live._worker
+            try:
+                worker.join(0.3)
+                self.assertFalse(Sensor.opened[0].closed)
+            finally:
+                release.set()
+            job.result(2)
+            self.live.capture(self.settings)
+            self.assertEqual(len(Sensor.opened), 1)
+            worker.join(2)
+            self.assertTrue(Sensor.opened[0].closed)
+
     def test_save_does_not_stop_preview_and_failure_is_reported(self):
         started, release = Event(), Event()
 

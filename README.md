@@ -160,7 +160,7 @@ your local `.env`.
 ## Preview and capture speed
 
 The web service keeps the sensor ready while you frame a photo and for eight
-seconds after a shot. A cold start or a change of exposure profile still needs
+seconds after saving a shot. A cold start or a change of exposure profile still needs
 time to settle. The physical button can use that session on Linux. It can also
 shoot on its own when the web service is offline.
 
