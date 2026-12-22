@@ -26,7 +26,7 @@ Read about the design and build process in
 
 - Use dedicated physical buttons for photos and short video clips.
 - Choose Warm, Cool, or Black & white with a three-position hardware switch.
-- Capture, browse, download, and delete photos from a phone on the same Wi-Fi.
+- Frame shots with Live Preview, then capture, browse, download, and delete photos from a phone on the same Wi-Fi.
 - Monitor the Waveshare UPS battery from the web interface.
 - Apply configurable exposure, white-balance, focus, rotation, and JPEG settings.
 - Start the web app and hardware daemons automatically with systemd.
@@ -104,8 +104,13 @@ cp .env.example .env
 ./scripts/install_service.sh --enable-now
 ```
 
-Open `http://<pi-ip>:8000` from a phone on the same Wi-Fi network. Captures are
-saved under `data/captures/`.
+Open `http://<pi-ip>:8000` from a phone on the same Wi-Fi network. The live
+viewfinder starts on the camera home screen. It uses a low-resolution feed
+without the final photo filter and doesn't save frames. Tap the center
+shutter to take a photo and review that shot, then tap the viewfinder icon
+on the left to return to live preview. The film-camera icon on the right
+records a 10-second clip. Preview pauses while the camera is busy or the
+page is in the background. Captures are saved under `data/captures/`.
 
 <p align="center">
   <a href="assets/web-app.jpg">

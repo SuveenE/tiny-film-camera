@@ -269,16 +269,52 @@ def resolve_photo_capture_settings(settings: CaptureSettings) -> CaptureSettings
     )
 
 
+class CameraBusyError(CameraCaptureError):
+    """A photo or recording has priority over live preview."""
+
+
 @contextmanager
-def _locked_camera(output_dir: Path) -> Iterator[None]:
+def _camera_file_lock(
+    output_dir: Path, name: str, mode: int
+) -> Iterator[None]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = output_dir / ".tiny-film-camera.lock"
-    with lock_path.open("w") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+    with (output_dir / name).open("a+b") as lock_file:
+        fcntl.flock(lock_file.fileno(), mode)
         try:
             yield
         finally:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+_CAMERA_LOCK = ".tiny-film-camera.lock"
+_CAPTURE_INTENT_LOCK = ".tiny-film-capture-intent.lock"
+
+
+@contextmanager
+def _locked_camera(output_dir: Path) -> Iterator[None]:
+    # Signal capture priority before waiting for the sensor. This also works
+    # when the request comes from the separate GPIO shutter process.
+    with _camera_file_lock(output_dir, _CAPTURE_INTENT_LOCK, fcntl.LOCK_SH):
+        with _camera_file_lock(output_dir, _CAMERA_LOCK, fcntl.LOCK_EX):
+            yield
+
+
+def capture_has_priority(output_dir: Path) -> bool:
+    try:
+        with _camera_file_lock(
+            output_dir, _CAPTURE_INTENT_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB
+        ):
+            return False
+    except BlockingIOError:
+        return True
+
+
+@contextmanager
+def locked_preview_camera(output_dir: Path) -> Iterator[None]:
+    with _camera_file_lock(output_dir, _CAMERA_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB):
+        if capture_has_priority(output_dir):
+            raise CameraBusyError("Photo or video capture is in progress.")
+        yield
 
 
 def _timestamped_path(output_dir: Path) -> Path:

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from battery import battery_status_from_cache
 from capture_metadata import delete_capture_metadata, read_capture_metadata
 from camera import (
+    CameraBusyError,
     CameraCaptureError,
     CameraUnavailableError,
     capture_output_dir_from_env,
@@ -24,6 +25,7 @@ from camera import (
     video_poster_path,
     video_settings_from_env,
 )
+from live_preview import LivePreview
 from photo_filters import (
     photo_filter_status_from_cache,
     selected_photo_filter_from_cache,
@@ -432,11 +434,6 @@ def render_page(page_name: str = "home") -> bytes:
             stroke-width: 2;
             width: 18px;
           }
-          .button.record svg {
-            color: var(--accent);
-            fill: currentColor;
-            stroke: none;
-          }
           .button.primary svg {
             color: #ffe7d8;
           }
@@ -444,12 +441,31 @@ def render_page(page_name: str = "home") -> bytes:
             cursor: wait;
             opacity: 0.55;
           }
-          .actions {
-            align-items: center;
-            display: flex;
+          .camera-actions {
+            display: grid;
+            grid-template-columns: minmax(48px, 1fr) minmax(0, 1.6fr) minmax(48px, 1fr);
             gap: 8px;
-            flex-wrap: wrap;
-            justify-content: flex-end;
+            margin-inline: auto;
+            width: min(100%, 380px);
+          }
+          .camera-actions .button {
+            justify-content: center;
+            min-height: 48px;
+          }
+          .camera-actions .button svg {
+            flex: none;
+            width: 20px;
+            height: 20px;
+          }
+          .preview-button .preview-stop,
+          .preview-button[data-active] .preview-dot { display: none; }
+          .preview-button[data-active] .preview-stop { display: inline; }
+          .camera-actions .primary {
+            background: #b83b28;
+          }
+          .camera-actions .primary svg {
+            width: 26px;
+            height: 26px;
           }
           .filter-summary {
             align-items: center;
@@ -796,7 +812,6 @@ def render_page(page_name: str = "home") -> bytes:
               flex-direction: column;
             }
             .gallery-heading-actions { width: 100%; }
-            .actions { justify-content: flex-start; }
             .filter-summary {
               align-items: stretch;
               gap: 10px;
@@ -828,6 +843,18 @@ def render_page(page_name: str = "home") -> bytes:
             .metric { padding: 13px 10px; }
             .detail { grid-template-columns: 1fr; gap: 3px; }
           }
+          .live-preview { margin: 0 0 14px; }
+          .live-preview img {
+            display: block;
+            width: 100%;
+            max-height: 65vh;
+            object-fit: contain;
+            background: #111;
+            border-radius: 12px;
+          }
+          .live-preview img[hidden],
+          .latest-frame[hidden],
+          .capture-info[hidden] { display: none; }
           @media (prefers-reduced-motion: reduce) {
             .gallery-thumb { transition: none; }
           }
@@ -854,14 +881,28 @@ def render_page(page_name: str = "home") -> bytes:
 
           <section class="latest home-only">
             <div class="section-heading">
-              <div class="actions">
-                <button class="button record" id="record-button" type="button">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"></circle></svg>
-                  <span id="record-button-label">Record 10s</span>
+              <div class="camera-actions">
+                <button class="button preview-button" id="live-preview-button" type="button"
+                        aria-label="Live Preview" title="Live Preview"
+                        aria-controls="live-preview-panel" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"></path>
+                    <circle class="preview-dot" cx="12" cy="12" r="2"></circle>
+                    <rect class="preview-stop" x="9" y="9" width="6" height="6" rx="1" fill="currentColor"></rect>
+                  </svg>
                 </button>
-                <button class="button primary" id="capture-button" type="button">
+                <button class="button primary" id="capture-button" type="button"
+                        aria-label="Take Photo" title="Take Photo">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-                  <span id="capture-button-label">Take Photo</span>
+                </button>
+                <button class="button record" id="record-button" type="button"
+                        aria-label="Record 10s" title="Record 10s">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="8" width="12" height="11" rx="2"></rect>
+                    <path d="m15 12 6-4v11l-6-4"></path>
+                    <circle cx="6" cy="5" r="3"></circle>
+                    <circle cx="12" cy="5" r="3"></circle>
+                  </svg>
                 </button>
               </div>
             </div>
@@ -889,6 +930,10 @@ def render_page(page_name: str = "home") -> bytes:
                   <span>Cool</span>
                 </div>
               </div>
+            </div>
+            <div class="live-preview" id="live-preview-panel" hidden>
+              <p class="status" id="live-preview-status" role="status"></p>
+              <img id="live-preview-image" alt="Live view from the camera" hidden>
             </div>
             <div class="latest-frame" id="latest-frame"></div>
             <div class="capture-info" id="capture-info"></div>
@@ -930,9 +975,7 @@ def render_page(page_name: str = "home") -> bytes:
           const batterySummary = document.getElementById("battery-summary");
           const batterySummaryPercent = document.getElementById("battery-summary-percent");
           const captureButton = document.getElementById("capture-button");
-          const captureButtonLabel = document.getElementById("capture-button-label");
           const recordButton = document.getElementById("record-button");
-          const recordButtonLabel = document.getElementById("record-button-label");
           const filterSummary = document.getElementById("filter-summary");
           const modeOptions = Array.from(document.querySelectorAll(".mode-option"));
           let captureImages = [];
@@ -941,6 +984,7 @@ def render_page(page_name: str = "home") -> bytes:
           let selectedCaptureIndex = 0;
           let renderedCaptureKey = "";
           let renderedGalleryKey = "";
+          let imageRequestId = 0;
 
           if (isGalleryPage) {
             document.title = "Gallery · Suv's Tiny Film Camera";
@@ -1188,6 +1232,7 @@ def render_page(page_name: str = "home") -> bytes:
                   window.open(image.view_url, "_blank", "noopener");
                   return;
                 }
+                setPreviewMode(false);
                 selectCapture(index);
                 latestFrame.scrollIntoView({ block: "center" });
               });
@@ -1325,10 +1370,12 @@ def render_page(page_name: str = "home") -> bytes:
           }
 
           async function refreshImages(options = {}) {
+            const requestId = ++imageRequestId;
             const imagesUrl = isGalleryPage ? "/api/images" : `/api/images?limit=${HOME_GALLERY_LIMIT}`;
             const response = await fetch(imagesUrl, { cache: "no-store" });
             if (!response.ok) throw new Error("Image request failed");
             const data = await response.json();
+            if (requestId !== imageRequestId) return;
             renderImages(data.images || [], { ...options, totalImages: data.total });
           }
 
@@ -1375,12 +1422,99 @@ def render_page(page_name: str = "home") -> bytes:
             renderFilter(await response.json());
           }
 
+          const livePreviewButton = document.getElementById("live-preview-button");
+          const livePreviewPanel = document.getElementById("live-preview-panel");
+          const livePreviewStatus = document.getElementById("live-preview-status");
+          const livePreviewImage = document.getElementById("live-preview-image");
+          let previewRequested = false;
+          let liveController = null;
+          let liveFrameUrl = null;
+
+          function setLiveStatus(message) {
+            if (livePreviewStatus.textContent !== message) {
+              livePreviewStatus.textContent = message;
+            }
+          }
+
+          function clearLiveFrame() {
+            livePreviewImage.hidden = true;
+            livePreviewImage.removeAttribute("src");
+            if (liveFrameUrl) URL.revokeObjectURL(liveFrameUrl);
+            liveFrameUrl = null;
+          }
+
+          function stopPreviewPolling() {
+            if (liveController) liveController.abort();
+            liveController = null;
+            clearLiveFrame();
+          }
+
+          function setPreviewMode(active, error = "") {
+            previewRequested = active;
+            latestFrame.hidden = active;
+            captureInfo.hidden = active;
+            livePreviewPanel.hidden = !active && !error;
+            const label = active ? "Stop Preview" : "Live Preview";
+            livePreviewButton.setAttribute("aria-expanded", String(!livePreviewPanel.hidden));
+            livePreviewButton.toggleAttribute("data-active", active);
+            livePreviewButton.setAttribute("aria-label", label);
+            livePreviewButton.title = label;
+            if (active) {
+              startPreviewPolling();
+            } else {
+              stopPreviewPolling();
+              setLiveStatus(error);
+            }
+          }
+
+          async function startPreviewPolling() {
+            if (!previewRequested || document.hidden || liveController) return;
+            const controller = new AbortController();
+            liveController = controller;
+            setLiveStatus("Starting live preview...");
+            while (liveController === controller) {
+              let delay = 150;
+              try {
+                const response = await fetch("/api/preview-frame", {
+                  method: "POST",
+                  headers: { "X-Tiny-Film-Preview": "1" },
+                  cache: "no-store",
+                  signal: controller.signal,
+                });
+                if (response.status === 409) {
+                  if (liveController !== controller) return;
+                  clearLiveFrame();
+                  setLiveStatus("Waiting for the camera. Preview resumes when it is free.");
+                  delay = 500;
+                } else if (!response.ok) {
+                  const data = await response.json().catch(() => ({}));
+                  throw new Error(data.error || "Live preview is unavailable.");
+                } else {
+                  const frame = await response.blob();
+                  if (liveController !== controller) return;
+                  const previousUrl = liveFrameUrl;
+                  liveFrameUrl = URL.createObjectURL(frame);
+                  livePreviewImage.src = liveFrameUrl;
+                  livePreviewImage.hidden = false;
+                  setLiveStatus("Live · framing only (no photo filter)");
+                  if (previousUrl) URL.revokeObjectURL(previousUrl);
+                }
+              } catch (error) {
+                if (liveController !== controller) return;
+                setPreviewMode(false, error instanceof Error ? error.message : "Live preview is unavailable.");
+                return;
+              }
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+          }
+
           async function takePhoto() {
             if (captureButton.disabled) return;
             const wasRecordDisabled = recordButton.disabled;
             captureButton.disabled = true;
             recordButton.disabled = true;
-            captureButtonLabel.textContent = "Taking...";
+            captureButton.setAttribute("aria-label", "Taking photo...");
+            captureButton.title = "Taking photo...";
             statusElement.textContent = "Taking photo...";
             try {
               const response = await fetch("/api/capture", {
@@ -1391,16 +1525,28 @@ def render_page(page_name: str = "home") -> bytes:
               if (!response.ok) {
                 throw new Error(data.error || "Capture failed");
               }
-              await refreshImages({ selectLatest: true });
-              await refreshDetails();
-              const savedPath = data.image && data.image.relative_path ? data.image.relative_path : "photo";
-              statusElement.textContent = `Saved ${savedPath}`;
+              const image = data.image;
+              if (image && image.relative_path) {
+                // The response identifies this exact shot, even if another
+                // device captured something newer before the gallery reloads.
+                ++imageRequestId;
+                const otherImages = captureImages.filter((item) => item.relative_path !== image.relative_path);
+                renderImages([image, ...otherImages].slice(0, HOME_GALLERY_LIMIT), {
+                  selectLatest: true,
+                  totalImages: totalCaptureCount + Number(otherImages.length === captureImages.length),
+                });
+              }
+              setPreviewMode(false);
+              refreshImages().catch(() => {});
+              refreshDetails().catch(() => {});
+              statusElement.textContent = `Saved ${image?.relative_path || "photo"}`;
             } catch (error) {
               statusElement.textContent = error instanceof Error ? error.message : "Capture failed";
             } finally {
               captureButton.disabled = false;
               recordButton.disabled = wasRecordDisabled;
-              captureButtonLabel.textContent = "Take Photo";
+              captureButton.setAttribute("aria-label", "Take Photo");
+              captureButton.title = "Take Photo";
             }
           }
 
@@ -1453,7 +1599,8 @@ def render_page(page_name: str = "home") -> bytes:
             const wasCaptureDisabled = captureButton.disabled;
             recordButton.disabled = true;
             captureButton.disabled = true;
-            recordButtonLabel.textContent = "Recording...";
+            recordButton.setAttribute("aria-label", "Recording...");
+            recordButton.title = "Recording...";
             statusElement.textContent = "Recording video...";
             try {
               const response = await fetch("/api/record", {
@@ -1469,14 +1616,15 @@ def render_page(page_name: str = "home") -> bytes:
               recordButton.disabled = false;
               captureButton.disabled = wasCaptureDisabled;
               playRecordingSavedSound();
-              refreshImages({ selectLatest: true }).catch(() => {});
+              refreshImages().catch(() => {});
               refreshDetails().catch(() => {});
             } catch (error) {
               statusElement.textContent = error instanceof Error ? error.message : "Recording failed";
             } finally {
               recordButton.disabled = false;
               captureButton.disabled = wasCaptureDisabled;
-              recordButtonLabel.textContent = "Record 10s";
+              recordButton.setAttribute("aria-label", "Record 10s");
+              recordButton.title = "Record 10s";
             }
           }
 
@@ -1485,6 +1633,14 @@ def render_page(page_name: str = "home") -> bytes:
           });
           setInterval(() => refreshImages().catch(() => {}), 5000);
           if (!isGalleryPage) {
+            livePreviewButton.addEventListener("click", () => setPreviewMode(!previewRequested));
+            document.addEventListener("visibilitychange", () => {
+              if (document.hidden) stopPreviewPolling();
+              else startPreviewPolling();
+            });
+            window.addEventListener("pagehide", stopPreviewPolling);
+            window.addEventListener("pageshow", startPreviewPolling);
+            setPreviewMode(true);
             captureButton.addEventListener("click", () => {
               takePhoto();
             });
@@ -1549,6 +1705,8 @@ def parse_byte_range_header(
 
 
 def build_handler(project_root: Path, port: int):
+    live_preview = LivePreview(project_root)
+
     class TinyFilmHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -1766,6 +1924,27 @@ def build_handler(project_root: Path, port: int):
 
         def do_POST(self) -> None:
             request_path = self.path.split("?", 1)[0]
+            if request_path == "/api/preview-frame":
+                # A same-origin script can set this header; an embedded image
+                # or cross-site form cannot. This service has no CORS support.
+                if self.headers.get("X-Tiny-Film-Preview") != "1":
+                    self._send_json(
+                        {"error": "Open Live Preview from the camera page."},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                try:
+                    frame = live_preview.frame()
+                except CameraBusyError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+                except CameraCaptureError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
+                else:
+                    self._send_bytes(
+                        frame, "image/jpeg",
+                        extra_headers={"Cross-Origin-Resource-Policy": "same-origin"},
+                    )
+                return
             if request_path == "/api/capture":
                 try:
                     image = capture_from_web(project_root)

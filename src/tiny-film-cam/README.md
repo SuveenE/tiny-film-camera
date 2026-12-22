@@ -97,6 +97,8 @@ The web app serves captures from `data/captures/` and exposes:
 - `GET /`
 - `GET /gallery`
 - `GET /api/images` (accepts an optional `limit` query parameter up to 50)
+- `POST /api/preview-frame` (same-origin viewfinder requests send
+  `X-Tiny-Film-Preview: 1`; returns a JPEG, or 409 while the camera is busy)
 - `POST /api/capture`
 - `POST /api/record`
 - `DELETE /api/captures/<capture-path>`
