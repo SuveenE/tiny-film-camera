@@ -112,10 +112,10 @@ on the left to return to live preview. The film-camera icon on the right
 records a 10-second clip. Preview pauses while the camera is busy or the
 page is in the background. Captures are saved under `data/captures/`.
 
-When reviewing a photo, tap **Save all 3 looks** below it or in the full
-gallery. It saves Black & white, Normal, and Cool from the same frame without
-retaking or replacing the original. Repeating the action reuses existing
-copies. Older Normal photos still work; older filtered photos need a saved
+When reviewing a photo, tap **Save 3 looks** below it to save Black & white,
+Normal, and Cool from the same frame. Tap the thumbnails below the photo to
+compare the saved looks. The original is marked and never replaced. The
+full gallery can also save the three looks on an eligible photo. Older Normal photos still work; older filtered photos need a saved
 ungraded original. New filtered shots retain a hidden color JPEG for this
 feature, which uses extra storage. Set
 `TINY_FILM_CAPTURE_KEEP_FILTER_SOURCE=false` to skip that extra file. Looks

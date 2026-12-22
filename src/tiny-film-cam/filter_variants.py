@@ -54,6 +54,11 @@ def ungraded_source(capture_path: Path, metadata: dict[str, object]) -> Path | N
     return None
 
 
+def look_copy_path(capture_path: Path, name: PhotoFilterName) -> Path:
+    suffix = "bw" if name == "black_and_white" else name
+    return capture_path.with_name(f"{capture_path.stem}-{suffix}.jpg")
+
+
 def save_filter_variants(capture_path: Path, quality: int) -> list[Path]:
     """Return the three looks, including the untouched original if applicable."""
     from PIL import Image
@@ -70,8 +75,7 @@ def save_filter_variants(capture_path: Path, quality: int) -> list[Path]:
         if name == original_look:
             outputs.append(capture_path)
             continue
-        suffix = "bw" if name == "black_and_white" else name
-        output = capture_path.with_name(f"{capture_path.stem}-{suffix}.jpg")
+        output = look_copy_path(capture_path, name)
         outputs.append(output)
         if output.is_symlink():
             raise FileExistsError(f"A different file already uses {output.name}.")

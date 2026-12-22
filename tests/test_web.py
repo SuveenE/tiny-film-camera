@@ -150,6 +150,13 @@ class CaptureMediaServerTest(unittest.TestCase):
         self.assertEqual([item["photo_filter"]["id"] for item in looks], ["black_and_white", "normal", "cool"])
         self.assertEqual(json.loads(self.request("POST", headers, url)[2])["images"], looks)
         self.assertEqual(len(list(photo.parent.glob("photo*.jpg"))), 3)
+        limited = json.loads(self.request("GET", path="/api/images?limit=1")[2])
+        self.assertEqual([item["filename"] for item in limited["images"]], ["photo.jpg"])
+        self.assertEqual(
+            {item["filename"] for item in limited["related_looks"]},
+            {"photo-bw.jpg", "photo-cool.jpg"},
+        )
+        self.assertTrue(all(item["filter_source"] == "2026-08-10/photo.jpg" for item in limited["related_looks"]))
 
     def test_preview_returns_an_uncached_jpeg_on_opt_in(self) -> None:
         with patch.object(web.LivePreview, "frame", return_value=b"preview-jpeg"):
