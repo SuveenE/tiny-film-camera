@@ -37,6 +37,8 @@ from filter_variants import (
 from live_preview import LivePreview
 import shutter_bridge
 from thumbnails import thumbnail
+from organizer import PhotoFolders, OrganizerError, capture_families
+from organizer_page import render_organizer
 from photo_filters import (
     photo_filter_status_from_cache,
     selected_photo_filter_from_cache,
@@ -1027,6 +1029,7 @@ def render_page(page_name: str = "home") -> bytes:
               <div class="gallery-heading-actions">
                 <p class="status" id="gallery-count"></p>
                 <a class="button home-only" href="/gallery" id="view-gallery-button">View Gallery</a>
+                <a class="button gallery-only" href="/organize">Organize</a>
               </div>
             </div>
             <div class="capture-browser" id="capture-browser"></div>
@@ -2008,6 +2011,10 @@ def parse_byte_range_header(
 def build_handler(project_root: Path, port: int, live_preview: LivePreview | None = None):
     live_preview = live_preview or LivePreview(project_root)
     filter_export_lock = Lock()
+    photo_folders = PhotoFolders(captures_root(project_root))
+
+    def organizer_families() -> dict:
+        return capture_families(build_capture_image_list(project_root))
 
     class TinyFilmHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -2154,6 +2161,23 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
                 )
                 return
 
+            if request_path == "/organize":
+                self._send_bytes(render_organizer(), "text/html; charset=utf-8")
+                return
+
+            if request_path == "/api/organizer":
+                try:
+                    with filter_export_lock:
+                        snapshot = photo_folders.snapshot(organizer_families())
+                except OSError:
+                    self._send_json(
+                        {"error": "Could not read photo folders. Check storage."},
+                        HTTPStatus.INTERNAL_SERVER_ERROR,
+                    )
+                else:
+                    self._send_json(snapshot)
+                return
+
             if request_path == "/api/device-details":
                 self._send_json(build_device_details(project_root, port))
                 return
@@ -2263,8 +2287,75 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
             except OSError:
                 return
 
+        def _organizer_action(self) -> None:
+            # A cross-site form cannot set this header; no CORS is enabled.
+            if self.headers.get("X-Tiny-Film-Organizer") != "1":
+                self.close_connection = True
+                self._send_json({"error": "Open Organize from the gallery."}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 1024 * 1024:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(size))
+                if not isinstance(payload, dict):
+                    raise ValueError
+            except (ValueError, UnicodeError):
+                self.close_connection = True
+                self._send_json({"error": "Invalid organizer request."}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                with filter_export_lock:
+                    families = organizer_families()
+                    if payload.get("action") == "delete":
+                        # Validate the complete selection before deleting anything.
+                        keys = photo_folders.selected(payload, families)
+                        if payload.get("confirmed") is not True:
+                            raise OrganizerError("Confirm permanent deletion.")
+                        # Refuse if the folder file is unreadable, rather than
+                        # losing membership info on a subsequent update.
+                        photo_folders.read()
+                        expected = {key: {item["path"] for item in families[key]["looks"]} for key in keys}
+                        observed = payload.get("expected")
+                        if (
+                            not isinstance(observed, dict)
+                            or observed.keys() != expected.keys()
+                            or any(
+                                not isinstance(paths, list)
+                                or not all(isinstance(path, str) for path in paths)
+                                or set(paths) != expected[key]
+                                for key, paths in observed.items()
+                            )
+                        ):
+                            raise OrganizerError("Some saved looks changed. Refresh and confirm again.")
+                        for key in keys:
+                            # Delete variants first; original source last.
+                            for item in reversed(families[key]["looks"]):
+                                deleted = delete_capture_image(project_root, quote(item["path"]))
+                                if deleted is None:
+                                    raise OrganizerError("Pictures changed while deleting. Refresh to check remaining photos.")
+                        remaining = organizer_families()
+                        state = photo_folders.read()
+                        PhotoFolders.prune(state, remaining)
+                        photo_folders.write(state)
+                        snapshot = photo_folders.snapshot(remaining)
+                    else:
+                        snapshot = photo_folders.change(payload, families)
+            except OrganizerError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except OSError:
+                self._send_json(
+                    {"error": "Could not complete the operation. Refresh to check remaining photos and folders."},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+            else:
+                self._send_json(snapshot)
+
         def do_POST(self) -> None:
             request_path = self.path.split("?", 1)[0]
+            if request_path == "/api/organizer":
+                self._organizer_action()
+                return
             if request_path in ("/api/preview-frame", "/api/preview-stream"):
                 # A same-origin script can set this header; an embedded image
                 # or cross-site form cannot. This service has no CORS support.
