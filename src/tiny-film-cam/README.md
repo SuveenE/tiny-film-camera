@@ -96,7 +96,11 @@ The web app serves captures from `data/captures/` and exposes:
 
 - `GET /`
 - `GET /gallery`
-- `GET /api/images` (accepts an optional `limit` query parameter up to 50)
+- `GET /favorites` (only starred photos)
+- `POST /api/favorites/<capture-path>?favorite=1` (or `favorite=0` to remove;
+  requires `X-Tiny-Film-Favorite: 1`)
+- `GET /api/images` (accepts an optional `limit` query parameter up to 50,
+  and `favorites=1` to return only starred photos)
 - `POST /api/preview-frame` (same-origin viewfinder requests send
   `X-Tiny-Film-Preview: 1`; returns a JPEG, or 409 while the camera is busy)
 - `POST /api/capture`
@@ -108,6 +112,11 @@ The web app serves captures from `data/captures/` and exposes:
 - `GET /api/battery`
 - `GET /api/filter`
 - `GET /latest-image`
+
+Tap the heart on a photo's review controls or gallery tile to add it to
+Favorites. The Favorites collection is stored on the camera and shared across
+connected browsers; un-favoriting never deletes the photo. Each saved filter
+variant can be favorited separately.
 
 For the Wes-inspired cream/cyan filter, real-photo comparisons, and capture or
 post-processing commands, see [Wes filter](../../docs/wes-anderson-filter.md).
