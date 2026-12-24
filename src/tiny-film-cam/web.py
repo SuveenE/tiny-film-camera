@@ -940,19 +940,50 @@ def render_page(page_name: str = "home") -> bytes:
             opacity: 0.65;
             cursor: wait;
           }
-          .gallery-item .favorite-toggle {
+          /* Keep the tile heart visually small without shrinking the touch target. */
+          .gallery-item .favorite-toggle,
+          .gallery-item .favorite-toggle[aria-pressed="true"] {
             position: absolute;
-            top: 5px;
-            right: 5px;
+            top: 2px;
+            right: 2px;
             z-index: 1;
-            width: 42px;
-            height: 42px;
-            background: rgba(255, 253, 248, 0.95);
-            border-color: rgba(29, 27, 23, 0.24);
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10);
+            width: 44px;
+            height: 44px;
+            border: 0;
+            padding: 0;
+            background: transparent;
+            color: #fff;
+          }
+          .gallery-item .favorite-toggle::before {
+            content: "";
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            background: rgba(24, 22, 19, 0.55);
+            pointer-events: none;
+          }
+          .gallery-item .favorite-toggle svg {
+            position: absolute;
+            top: 7px;
+            right: 7px;
+            width: 16px;
+            height: 16px;
+            stroke-width: 1.8;
+            pointer-events: none;
+          }
+          .gallery-item .favorite-toggle[aria-pressed="true"] {
+            color: #ffad98;
           }
           .gallery-item .favorite-toggle:focus-visible {
             outline-offset: -3px;
+          }
+          .capture-controls .favorite-toggle,
+          .capture-controls .favorite-toggle[aria-pressed="true"] {
+            border-color: var(--line);
+            background: transparent;
           }
           .icon-button.danger {
             border-color: var(--accent);
