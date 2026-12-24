@@ -97,6 +97,7 @@ The web app serves captures from `data/captures/` and exposes:
 - `GET /`
 - `GET /gallery`
 - `GET /favorites` (only starred photos)
+- `POST /api/iphone-export` (prepare explicitly selected JPEGs for a local, short-lived iPhone transfer; see [setup](../../docs/iphone-photo-transfer.md))
 - `POST /api/favorites/<capture-path>?favorite=1` (or `favorite=0` to remove;
   requires `X-Tiny-Film-Favorite: 1`)
 - `GET /api/images` (accepts an optional `limit` query parameter up to 50,
@@ -119,6 +120,11 @@ keys on a focused photo) also browse the recent captures, without needing to
 open the full gallery. Review uses the home gallery's 50 most recent captures
 plus any related saved looks, and loads only the selected full-resolution media.
 Live Preview remains the default and video controls continue to work normally.
+
+To send photos directly to the regular iPhone Photos album **Tiny Film Cam
+Photos**, use **Select photos → Send to iPhone → Open Shortcut** in Gallery or
+Favorites. Set up the one-time shortcut using [the iPhone photo transfer
+guide](../../docs/iphone-photo-transfer.md).
 
 Tap the heart on a photo's review controls or gallery tile to add it to
 Favorites. The Favorites collection is stored on the camera and shared across

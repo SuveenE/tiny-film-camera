@@ -35,6 +35,18 @@ from filter_variants import (
     ungraded_source,
 )
 from favorites import is_favorite, set_favorite
+from iphone_export import (
+    EXPORT_PREFIX,
+    EXPORT_ROUTE,
+    EXPORT_TTL_SECONDS,
+    MAX_EXPORT_PHOTOS,
+    MAX_EXPORT_REQUEST_BYTES,
+    ExportLimitReached,
+    ExportStore,
+    InvalidExport,
+    is_exportable_path,
+    local_export_origin,
+)
 from live_preview import LivePreview
 import shutter_bridge
 from thumbnails import thumbnail
@@ -173,6 +185,7 @@ def build_capture_image(project_root: Path, image_path: Path) -> dict[str, objec
     return {
         "favorite": media_type_for(image_path) == "image" and is_favorite(image_path),
         "favorite_url": f"/api/favorites/{quote(relative_path)}" if media_type_for(image_path) == "image" else None,
+        "iphone_exportable": is_exportable_path(relative_path),
         "filter_source": source,
         "filter_variants_url": f"/api/filter-variants/{quote(relative_path)}" if can_export else None,
         "filename": image_path.name,
@@ -732,6 +745,81 @@ def render_page(page_name: str = "home") -> bytes:
             font-size: 13px;
           }
           .favorite-feedback:empty { display: none; }
+          .iphone-export-bar {
+            position: sticky;
+            top: 8px;
+            z-index: 4;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 10px;
+            margin: 0 0 10px;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+          }
+          .iphone-export-bar[hidden],
+          .iphone-export-bar [hidden],
+          .iphone-export-help[hidden] { display: none; }
+          .iphone-export-count {
+            flex: 1;
+            font-size: 12px;
+            font-weight: 650;
+          }
+          .iphone-export-bar .button { min-height: 40px; justify-content: center; }
+          .iphone-export-status {
+            flex: 1 0 100%;
+            font-size: 11px;
+            line-height: 1.4;
+            color: var(--muted);
+          }
+          .iphone-export-status:empty { display: none; }
+          .iphone-export-help {
+            margin: 0 0 14px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.5;
+          }
+          .iphone-export-help summary {
+            cursor: pointer;
+            text-decoration: underline;
+            width: fit-content;
+          }
+          .iphone-export-help ol { padding-left: 20px; }
+          .export-check {
+            position: absolute;
+            right: 6px;
+            top: 6px;
+            width: 25px;
+            height: 25px;
+            display: grid;
+            place-items: center;
+            border: 1px solid rgba(29, 27, 23, 0.45);
+            background: rgba(255, 253, 248, 0.9);
+            color: transparent;
+            border-radius: 50%;
+          }
+          .export-check svg {
+            width: 16px;
+            height: 16px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 2.2;
+            stroke-linejoin: round;
+            stroke-linecap: round;
+          }
+          .gallery-item.export-selected .gallery-thumb { border-color: var(--blue); }
+          .gallery-item.export-selected .export-check {
+            background: var(--blue);
+            border-color: var(--blue);
+            color: #fff;
+          }
+          .gallery-item.export-unavailable .gallery-preview {
+            opacity: 0.48;
+            cursor: default;
+          }
           .gallery-item {
             contain-intrinsic-size: auto 150px;
             content-visibility: auto;
@@ -1233,6 +1321,7 @@ def render_page(page_name: str = "home") -> bytes:
               <div class="gallery-heading-actions">
                 <p class="status" id="gallery-count"></p>
                 <a class="button home-only" href="/gallery" id="view-gallery-button">View Gallery</a>
+                <button type="button" class="button gallery-only" id="iphone-select" aria-controls="iphone-export-bar" aria-expanded="false">Select photos</button>
               </div>
             </div>
             <nav class="gallery-tabs" aria-label="Gallery collections">
@@ -1242,6 +1331,24 @@ def render_page(page_name: str = "home") -> bytes:
                 Favorites
               </a>
             </nav>
+            <div class="iphone-export-bar" id="iphone-export-bar" hidden>
+              <span class="iphone-export-count" id="iphone-export-count" aria-live="polite">0 selected</span>
+              <button class="button primary" type="button" id="iphone-prepare" disabled>Send to iPhone</button>
+              <a class="button primary" id="iphone-open-shortcut" hidden>Open Shortcut</a>
+              <p class="iphone-export-status" id="iphone-export-status" role="status"></p>
+            </div>
+            <details class="iphone-export-help" id="iphone-export-help" hidden>
+              <summary>One-time Shortcut setup</summary>
+              <ol>
+                <li>In Photos, create a regular album called <strong>Tiny Film Cam Photos</strong>.</li>
+                <li>In Shortcuts, create a shortcut named <strong>Send Tiny Film Photos</strong>.</li>
+                <li>Add <strong>Get Contents of URL</strong>; set the URL to the <strong>Shortcut Input</strong> variable (text/URL).</li>
+                <li>Add <strong>Get Dictionary Value</strong> for key <strong>photos</strong>, using the first action's result.</li>
+                <li>Add <strong>Repeat with Each</strong> for the dictionary value. Within the repeat, add <strong>Get Contents of URL</strong> for <strong>Repeat Item</strong>, then <strong>Save to Photo Album</strong> using that downloaded image. Choose <strong>Tiny Film Cam Photos</strong>.</li>
+                <li>Finish the shortcut; allow local network and Photos access when prompted. Stay connected to camera Wi-Fi during transfer.</li>
+              </ol>
+              <p>Choose JPEGs, prepare the transfer, then tap Open Shortcut. Transfers expire in 10 minutes; running one again may add duplicates. Camera originals are never deleted.</p>
+            </details>
             <p class="favorite-feedback" id="favorite-feedback" role="status"></p>
             <div class="capture-browser" id="capture-browser"></div>
           </section>
@@ -1263,6 +1370,19 @@ def render_page(page_name: str = "home") -> bytes:
           const pendingFavorites = new Set();
           const favoriteFeedback = document.getElementById("favorite-feedback");
           const HOME_GALLERY_LIMIT = __HOME_GALLERY_LIMIT__;
+          const MAX_EXPORT_PHOTOS = __MAX_EXPORT_PHOTOS__;
+          const iphoneSelect = document.getElementById("iphone-select");
+          const iphoneBar = document.getElementById("iphone-export-bar");
+          const iphoneCount = document.getElementById("iphone-export-count");
+          const iphonePrepare = document.getElementById("iphone-prepare");
+          const iphoneOpenShortcut = document.getElementById("iphone-open-shortcut");
+          const iphoneStatus = document.getElementById("iphone-export-status");
+          const iphoneHelp = document.getElementById("iphone-export-help");
+          const selectedExportPaths = new Set();
+          let exportMode = false;
+          let exportPreparing = false;
+          let exportRevision = 0;
+          let exportExpiresAt = 0;
           const INITIAL_THUMBNAIL_LIMIT = 3;
           const statusElement = document.getElementById("status");
           const latestFrame = document.getElementById("latest-frame");
@@ -1758,9 +1878,143 @@ def render_page(page_name: str = "home") -> bytes:
             renderCaptureInfo(image);
           }
 
+          function updateExportControls(message) {
+            const selectLabel = exportMode ? "Cancel" : "Select photos";
+            if (iphoneSelect.textContent !== selectLabel) iphoneSelect.textContent = selectLabel;
+            iphoneSelect.setAttribute("aria-expanded", String(exportMode));
+            iphoneBar.hidden = !exportMode;
+            iphoneHelp.hidden = !exportMode;
+            const countLabel = `${selectedExportPaths.size} selected`;
+            if (iphoneCount.textContent !== countLabel) iphoneCount.textContent = countLabel;
+            const ready = iphoneOpenShortcut.hasAttribute("href");
+            iphonePrepare.hidden = ready;
+            iphoneOpenShortcut.hidden = !ready;
+            iphonePrepare.disabled = exportPreparing || selectedExportPaths.size === 0;
+            iphonePrepare.textContent = exportPreparing ? "Preparing…" : "Send to iPhone";
+            if (message !== undefined) iphoneStatus.textContent = message;
+          }
+
+          function invalidateExport() {
+            exportRevision += 1;
+            exportExpiresAt = 0;
+            exportPreparing = false;
+            iphoneOpenShortcut.removeAttribute("href");
+          }
+
+          function syncExportSelection() {
+            if (!exportMode) return;
+            for (const button of captureBrowser.querySelectorAll(".gallery-preview[data-export-path]")) {
+              const selected = selectedExportPaths.has(button.dataset.exportPath);
+              button.setAttribute("aria-pressed", String(selected));
+              button.closest(".gallery-item").classList.toggle("export-selected", selected);
+            }
+            updateExportControls();
+          }
+
+          function toggleExportMode() {
+            exportMode = !exportMode;
+            selectedExportPaths.clear();
+            invalidateExport();
+            if (!exportMode) iphoneHelp.open = false;
+            updateExportControls(exportMode ? `Choose up to ${MAX_EXPORT_PHOTOS} JPEGs.` : "");
+            renderGallery();
+          }
+
+          function toggleExportPhoto(path) {
+            if (!exportMode) return;
+            const image = captureImages.find((entry) => entry.relative_path === path);
+            if (!image?.iphone_exportable) return;
+            if (selectedExportPaths.has(path)) selectedExportPaths.delete(path);
+            else if (selectedExportPaths.size >= MAX_EXPORT_PHOTOS) {
+              updateExportControls(`Select up to ${MAX_EXPORT_PHOTOS} photos per transfer.`);
+              return;
+            } else selectedExportPaths.add(path);
+            invalidateExport();
+            updateExportControls("");
+            syncExportSelection();
+          }
+
+          function pruneExportSelection() {
+            if (!exportMode) return;
+            const available = new Set(captureImages.filter((image) => image.iphone_exportable).map((image) => image.relative_path));
+            let removed = false;
+            for (const path of selectedExportPaths) {
+              if (!available.has(path)) {
+                selectedExportPaths.delete(path);
+                removed = true;
+              }
+            }
+            if (removed) {
+              invalidateExport();
+              updateExportControls("Some selected photos are no longer available in this view.");
+            }
+          }
+
+          async function prepareIphoneExport() {
+            if (!exportMode || exportPreparing || !selectedExportPaths.size) return;
+            const revision = ++exportRevision;
+            const hadFocus = document.activeElement === iphonePrepare;
+            const photos = [...selectedExportPaths];
+            exportPreparing = true;
+            updateExportControls("Preparing local transfer…");
+            try {
+              const response = await fetch("/api/iphone-export", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Tiny-Film-Export": "1" },
+                body: JSON.stringify({ photos }),
+              });
+              const data = await response.json();
+              if (!response.ok) throw new Error(data.error || "Could not prepare the transfer.");
+              if (!exportMode || revision !== exportRevision) return;
+              const manifest = new URL(data.manifest_url);
+              if (manifest.protocol !== "http:"
+                  || !/^\\/api\\/iphone-export\\/[A-Za-z0-9_-]{32}\\/manifest\\.json$/.test(manifest.pathname)
+                  || data.count !== photos.length || !Number.isFinite(data.expires_in) || data.expires_in <= 0) {
+                throw new Error("Could not prepare the transfer. Try again.");
+              }
+              exportExpiresAt = Date.now() + data.expires_in * 1000;
+              // Use a real second tap to launch the iOS app. Safari may block
+              // a custom protocol navigation triggered after an async request.
+              iphoneOpenShortcut.href = "shortcuts://run-shortcut?name=" + encodeURIComponent("Send Tiny Film Photos")
+                + "&input=text&text=" + encodeURIComponent(manifest.href);
+              updateExportControls("Ready. Tap Open Shortcut on your iPhone within 10 minutes.");
+              if (hadFocus && (document.activeElement === iphonePrepare || document.activeElement === document.body)) {
+                iphoneOpenShortcut.focus({ preventScroll: true });
+              }
+            } catch (error) {
+              if (revision === exportRevision) updateExportControls(error.message || "Could not prepare the transfer.");
+            } finally {
+              if (revision === exportRevision) {
+                exportPreparing = false;
+                updateExportControls();
+              }
+            }
+          }
+
+          function expireIphoneExport() {
+            if (!exportExpiresAt || Date.now() < exportExpiresAt) return false;
+            invalidateExport();
+            updateExportControls("Transfer expired. Tap Send to iPhone to prepare again.");
+            return true;
+          }
+
+          if (isGalleryPage) {
+            iphoneSelect.addEventListener("click", toggleExportMode);
+            iphonePrepare.addEventListener("click", prepareIphoneExport);
+            iphoneOpenShortcut.addEventListener("click", (event) => {
+              if (expireIphoneExport()) {
+                event.preventDefault();
+                iphonePrepare.focus({ preventScroll: true });
+                return;
+              }
+              updateExportControls("Check your photo album after the Shortcut finishes. Running it again may add duplicates.");
+            });
+            window.addEventListener("focus", expireIphoneExport);
+          }
+
           function renderGallery() {
             const visibleCaptures = isGalleryPage ? captureImages : captureImages.slice(0, HOME_GALLERY_LIMIT);
-            const galleryKey = `${isGalleryPage}:${visibleCaptures
+            const galleryKey = `${isGalleryPage}:${exportMode}:${visibleCaptures
               .map((image) => `${image.relative_path}:${image.modified_unix}`)
               .join("|")}`;
             if (renderedGalleryKey === galleryKey) {
@@ -1770,6 +2024,7 @@ def render_page(page_name: str = "home") -> bytes:
                   item.classList.toggle("selected", index === selectedCaptureIndex);
                 });
               }
+              syncExportSelection();
               return;
             }
 
@@ -1811,6 +2066,7 @@ def render_page(page_name: str = "home") -> bytes:
               thumb.className = "gallery-thumb";
               let thumbnailLoaded = image.media_type === "video"
                 || isFavoritesPage
+                || exportMode
                 || index < INITIAL_THUMBNAIL_LIMIT
                 || loadedThumbnailPaths.has(image.relative_path);
               const loadThumbnail = () => {
@@ -1850,11 +2106,31 @@ def render_page(page_name: str = "home") -> bytes:
                 );
               }
 
+              if (exportMode) {
+                if (image.iphone_exportable) {
+                  previewButton.dataset.exportPath = image.relative_path;
+                  previewButton.setAttribute("aria-label", `Select ${image.filename}`);
+                  const mark = document.createElement("span");
+                  mark.className = "export-check";
+                  mark.setAttribute("aria-hidden", "true");
+                  mark.innerHTML = '<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"></path></svg>';
+                  thumb.appendChild(mark);
+                } else {
+                  previewButton.disabled = true;
+                  previewButton.setAttribute("aria-label", `Not a JPEG photo: ${image.filename}`);
+                  item.classList.add("export-unavailable");
+                }
+              }
+
               const caption = document.createElement("span");
               caption.className = "gallery-caption";
               caption.textContent = image.filename || image.relative_path || "Capture";
               previewButton.append(thumb, caption);
               previewButton.addEventListener("click", () => {
+                if (exportMode) {
+                  toggleExportPhoto(image.relative_path);
+                  return;
+                }
                 if (!thumbnailLoaded && image.media_type !== "video") {
                   loadThumbnail();
                   return;
@@ -1868,20 +2144,22 @@ def render_page(page_name: str = "home") -> bytes:
                 latestFrame.scrollIntoView({ block: "center" });
               });
               item.appendChild(previewButton);
-              if (image.favorite_url) item.appendChild(makeFavoriteButton(image));
+              if (!exportMode && image.favorite_url) item.appendChild(makeFavoriteButton(image));
               const family = getLookFamily(image);
-              if (isGalleryPage && !isFavoritesPage && image.filter_variants_url && family && !allLooksSaved(family)) {
+              if (!exportMode && isGalleryPage && !isFavoritesPage && image.filter_variants_url && family && !allLooksSaved(family)) {
                 item.appendChild(makeGalleryLookAction(family));
               }
               fragment.appendChild(item);
             });
             captureBrowser.appendChild(fragment);
+            syncExportSelection();
           }
 
           function renderImages(images, options = {}) {
             const previousSelection = captureImages[selectedCaptureIndex];
             const previousPath = previousSelection && previousSelection.relative_path;
             captureImages = images;
+            pruneExportSelection();
             indexLookFamilies(images);
             totalCaptureCount = Number.isFinite(options.totalImages) ? options.totalImages : images.length;
             if (Number.isFinite(options.selectedIndex)) {
@@ -2362,6 +2640,7 @@ def render_page(page_name: str = "home") -> bytes:
     return (
         page.replace("__PAGE_NAME__", page_name)
         .replace("__HOME_GALLERY_LIMIT__", str(HOME_GALLERY_LIMIT))
+        .replace("__MAX_EXPORT_PHOTOS__", str(MAX_EXPORT_PHOTOS))
         .encode("utf-8")
     )
 
@@ -2404,6 +2683,7 @@ def parse_byte_range_header(
 def build_handler(project_root: Path, port: int, live_preview: LivePreview | None = None):
     live_preview = live_preview or LivePreview(project_root)
     filter_export_lock = Lock()
+    iphone_exports = ExportStore(captures_root(project_root))
 
     class TinyFilmHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -2523,6 +2803,81 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
                 except (BrokenPipeError, ConnectionResetError):
                     return
 
+        def _iphone_origin(self) -> str:
+            address, bound_port = self.connection.getsockname()[:2]
+            return local_export_origin(address, bound_port)
+
+        def _create_iphone_export(self) -> None:
+            if self.headers.get("X-Tiny-Film-Export") != "1":
+                self.close_connection = True
+                self._send_json({"error": "Prepare the transfer from the camera gallery."}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if not 0 < length <= MAX_EXPORT_REQUEST_BYTES or self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                self._send_json({"error": "Invalid photo selection."},
+                                HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > MAX_EXPORT_REQUEST_BYTES else HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise InvalidExport("Select photos from the camera gallery.")
+                origin = self._iphone_origin()
+                token = iphone_exports.create(payload.get("photos"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._send_json({"error": "Invalid photo selection."}, HTTPStatus.BAD_REQUEST)
+            except InvalidExport as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except ExportLimitReached as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.TOO_MANY_REQUESTS)
+            else:
+                self._send_json({
+                    "manifest_url": f"{origin}{EXPORT_PREFIX}/{token}/manifest.json",
+                    "count": len(payload["photos"]),
+                    "expires_in": EXPORT_TTL_SECONDS,
+                }, HTTPStatus.CREATED)
+
+        def _serve_iphone_export(self, request_path: str, include_body: bool = True) -> None:
+            match = EXPORT_ROUTE.fullmatch(request_path)
+            if match is None:
+                self.send_error(HTTPStatus.NOT_FOUND, "Transfer not found")
+                return
+            token, item = match.groups()
+            manifest = iphone_exports.get(token)
+            if manifest is None:
+                self.send_error(HTTPStatus.NOT_FOUND, "Transfer expired. Prepare a new transfer.")
+                return
+            try:
+                if item == "manifest.json":
+                    origin = self._iphone_origin()
+                    # Fail rather than silently omit a deleted or replaced selected photo.
+                    for photo in manifest.photos:
+                        iphone_exports.photo_path(photo)
+                    body = json.dumps({
+                        "photos": [f"{origin}{EXPORT_PREFIX}/{token}/{index}.jpg"
+                                   for index in range(len(manifest.photos))]
+                    }).encode("utf-8")
+                    if include_body:
+                        self._send_bytes(body, "application/json; charset=utf-8")
+                    else:
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                    return
+                index = int(item.removesuffix(".jpg"))
+                if index >= len(manifest.photos):
+                    self.send_error(HTTPStatus.NOT_FOUND, "Photo not found in transfer")
+                    return
+                path = iphone_exports.photo_path(manifest.photos[index])
+                self._serve_capture(path, as_attachment=False, include_body=include_body)
+            except (InvalidExport, OSError):
+                self.send_error(HTTPStatus.CONFLICT, "A selected photo is unavailable. Prepare a new transfer.")
+
         def do_GET(self) -> None:
             parsed_request = urlsplit(self.path)
             request_path = parsed_request.path
@@ -2534,6 +2889,10 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
                 self._send_bytes(
                     render_page("gallery"), "text/html; charset=utf-8"
                 )
+                return
+
+            if request_path.startswith(EXPORT_PREFIX + "/"):
+                self._serve_iphone_export(request_path)
                 return
 
             if request_path == "/api/images":
@@ -2611,6 +2970,9 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
 
         def do_HEAD(self) -> None:
             request_path = self.path.split("?", 1)[0]
+            if request_path.startswith(EXPORT_PREFIX + "/"):
+                self._serve_iphone_export(request_path, include_body=False)
+                return
             if request_path == "/latest-image":
                 self._serve_latest_image(include_body=False)
                 return
@@ -2667,6 +3029,9 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
 
         def do_POST(self) -> None:
             request_path = self.path.split("?", 1)[0]
+            if request_path == EXPORT_PREFIX:
+                self._create_iphone_export()
+                return
             if request_path in ("/api/preview-frame", "/api/preview-stream"):
                 # A same-origin script can set this header; an embedded image
                 # or cross-site form cannot. This service has no CORS support.
