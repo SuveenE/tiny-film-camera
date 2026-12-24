@@ -34,6 +34,7 @@ from filter_variants import (
     save_filter_variants,
     ungraded_source,
 )
+from favorites import is_favorite, set_favorite
 from live_preview import LivePreview
 import shutter_bridge
 from thumbnails import thumbnail
@@ -172,6 +173,8 @@ def build_capture_image(project_root: Path, image_path: Path) -> dict[str, objec
         else None
     )
     return {
+        "favorite": media_type_for(image_path) == "image" and is_favorite(image_path),
+        "favorite_url": f"/api/favorites/{quote(relative_path)}" if media_type_for(image_path) == "image" else None,
         "filter_source": source,
         "filter_variants_url": f"/api/filter-variants/{quote(relative_path)}" if can_export else None,
         "filename": image_path.name,
@@ -275,6 +278,7 @@ def delete_capture_image(
         video_poster_path(image_path).unlink(missing_ok=True)
     else:
         filter_source_path(image_path).unlink(missing_ok=True)
+        set_favorite(image_path, False)
     delete_capture_metadata(image_path)
     remove_empty_capture_dirs(project_root, image_path.parent)
     return {
@@ -601,6 +605,70 @@ def render_page(page_name: str = "home") -> bytes:
             gap: 14px;
             grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
           }
+          body[data-favorites] .capture-browser {
+            grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+          }
+          .gallery-tabs {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin: 0 0 16px;
+          }
+          .gallery-tabs .button {
+            min-height: 40px;
+            border-color: var(--line);
+          }
+          .gallery-tabs .button[aria-current="page"] {
+            background: var(--fg);
+            border-color: var(--fg);
+            color: var(--surface);
+          }
+          body[data-page="home"] .gallery-tabs .all-captures { display: none; }
+          .gallery-tabs .favorites-link svg { color: var(--accent); }
+          .gallery-tabs .favorites-link[aria-current="page"] svg {
+            fill: var(--accent);
+            stroke: var(--accent);
+          }
+          .favorite-empty {
+            grid-column: 1 / -1;
+            min-height: 200px;
+            background: var(--surface);
+            border: 1px dashed var(--line);
+            border-radius: 16px;
+            padding: 32px 16px;
+            text-align: center;
+            display: grid;
+            place-content: center;
+            justify-items: center;
+            gap: 10px;
+          }
+          .favorite-empty svg {
+            width: 32px;
+            height: 32px;
+            fill: none;
+            stroke: var(--accent);
+            stroke-width: 1.5;
+          }
+          .favorite-empty p { color: var(--muted); font-size: 13px; }
+          .favorite-empty a { margin-top: 4px; }
+          .favorite-feedback {
+            position: fixed;
+            bottom: 16px;
+            left: 16px;
+            right: 16px;
+            margin: 0 auto;
+            width: fit-content;
+            max-width: calc(100% - 32px);
+            z-index: 10;
+            background: var(--surface);
+            color: var(--accent-dark);
+            border: 1px solid var(--accent);
+            border-radius: 12px;
+            padding: 12px 16px;
+            box-shadow: var(--shadow);
+            font-size: 13px;
+          }
+          .favorite-feedback:empty { display: none; }
           .gallery-item {
             contain-intrinsic-size: auto 150px;
             content-visibility: auto;
@@ -864,6 +932,61 @@ def render_page(page_name: str = "home") -> bytes:
             cursor: default;
             opacity: 0.35;
           }
+          .icon-button.favorite-toggle[aria-pressed="true"] {
+            color: var(--accent-dark);
+            border-color: var(--accent-dark);
+            background: #ffeadf;
+          }
+          .icon-button.favorite-toggle[aria-pressed="true"] svg { fill: currentColor; }
+          .icon-button.favorite-toggle[aria-disabled="true"] {
+            opacity: 0.65;
+            cursor: wait;
+          }
+          /* Keep the tile heart visually small without shrinking the touch target. */
+          .gallery-item .favorite-toggle,
+          .gallery-item .favorite-toggle[aria-pressed="true"] {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            z-index: 1;
+            width: 44px;
+            height: 44px;
+            border: 0;
+            padding: 0;
+            background: transparent;
+            color: #fff;
+          }
+          .gallery-item .favorite-toggle::before {
+            content: "";
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            background: rgba(24, 22, 19, 0.55);
+            pointer-events: none;
+          }
+          .gallery-item .favorite-toggle svg {
+            position: absolute;
+            top: 7px;
+            right: 7px;
+            width: 16px;
+            height: 16px;
+            stroke-width: 1.8;
+            pointer-events: none;
+          }
+          .gallery-item .favorite-toggle[aria-pressed="true"] {
+            color: #ffad98;
+          }
+          .gallery-item .favorite-toggle:focus-visible {
+            outline-offset: -3px;
+          }
+          .capture-controls .favorite-toggle,
+          .capture-controls .favorite-toggle[aria-pressed="true"] {
+            border-color: var(--line);
+            background: transparent;
+          }
           .icon-button.danger {
             border-color: var(--accent);
             color: var(--accent);
@@ -934,6 +1057,10 @@ def render_page(page_name: str = "home") -> bytes:
             .capture-browser {
               gap: 11px 8px;
               grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+            body[data-favorites] .capture-browser {
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 12px;
             }
             .gallery-thumb { border-radius: 10px; }
             .capture-info { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1032,6 +1159,14 @@ def render_page(page_name: str = "home") -> bytes:
                 <a class="button gallery-only" href="/organize">Organize</a>
               </div>
             </div>
+            <nav class="gallery-tabs" aria-label="Gallery collections">
+              <a class="button all-captures" href="/gallery" id="all-captures-link">All captures</a>
+              <a class="button favorites-link" href="/favorites" id="favorites-link">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6L12 21l8.8-8.8a5.4 5.4 0 0 0 0-7.6Z"></path></svg>
+                Favorites
+              </a>
+            </nav>
+            <p class="favorite-feedback" id="favorite-feedback" role="status"></p>
             <div class="capture-browser" id="capture-browser"></div>
           </section>
 
@@ -1048,6 +1183,9 @@ def render_page(page_name: str = "home") -> bytes:
 
         <script>
           const isGalleryPage = document.body.dataset.page === "gallery";
+          const isFavoritesPage = isGalleryPage && window.location.pathname === "/favorites";
+          const pendingFavorites = new Set();
+          const favoriteFeedback = document.getElementById("favorite-feedback");
           const HOME_GALLERY_LIMIT = __HOME_GALLERY_LIMIT__;
           const INITIAL_THUMBNAIL_LIMIT = 3;
           const statusElement = document.getElementById("status");
@@ -1079,7 +1217,13 @@ def render_page(page_name: str = "home") -> bytes:
           let imageRequestId = 0;
 
           if (isGalleryPage) {
-            document.title = "Gallery · Suv's Tiny Film Camera";
+            document.title = isFavoritesPage ? "Favorites · Suv's Tiny Film Camera" : "Gallery · Suv's Tiny Film Camera";
+            document.getElementById(isFavoritesPage ? "favorites-link" : "all-captures-link")
+              .setAttribute("aria-current", "page");
+            if (isFavoritesPage) {
+              document.body.setAttribute("data-favorites", "");
+              document.querySelector(".gallery-section h2").textContent = "Favorites";
+            }
           }
 
           function formatBytes(value) {
@@ -1118,6 +1262,7 @@ def render_page(page_name: str = "home") -> bytes:
 
           function iconSvg(name) {
             const icons = {
+              heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.4 5.4 0 0 0-7.6 0L12 5.8l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6L12 21l8.8-8.8a5.4 5.4 0 0 0 0-7.6Z"></path></svg>',
               delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>',
               download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="M7 10l5 5 5-5"></path><path d="M12 15V3"></path></svg>',
               load: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m3 16 5-5 4 4 3-3 6 6"></path></svg>',
@@ -1137,6 +1282,69 @@ def render_page(page_name: str = "home") -> bytes:
               element.type = "button";
             }
             return element;
+          }
+
+          function syncFavoriteButtons() {
+            const photos = new Map(captureImages.map((photo) => [photo.relative_path, photo]));
+            for (const button of document.querySelectorAll(".favorite-toggle")) {
+              const photo = photos.get(button.dataset.path);
+              if (!photo) continue;
+              button.setAttribute("aria-pressed", String(Boolean(photo.favorite)));
+              button.title = photo.favorite ? "Remove from Favorites" : "Add to Favorites";
+              button.setAttribute("aria-disabled", String(pendingFavorites.has(photo.relative_path)));
+            }
+          }
+
+          function makeFavoriteButton(image) {
+            const button = makeIconButton("button", "heart", `Favorite ${image.filename}`);
+            button.classList.add("favorite-toggle");
+            button.dataset.path = image.relative_path;
+            button.setAttribute("aria-pressed", String(Boolean(image.favorite)));
+            button.title = image.favorite ? "Remove from Favorites" : "Add to Favorites";
+            button.setAttribute("aria-disabled", String(pendingFavorites.has(image.relative_path)));
+            button.addEventListener("click", async () => {
+              const path = image.relative_path;
+              const photo = captureImages.find((entry) => entry.relative_path === path);
+              if (!photo || pendingFavorites.has(path)) return;
+              const desired = !photo.favorite;
+              const hadFocus = document.activeElement === button;
+              pendingFavorites.add(path);
+              favoriteFeedback.textContent = "";
+              syncFavoriteButtons();
+              try {
+                const response = await fetch(`${photo.favorite_url}?favorite=${desired ? 1 : 0}`, {
+                  method: "POST",
+                  headers: { "X-Tiny-Film-Favorite": "1" },
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || "Could not update Favorites.");
+                // Discard any polling response that started before the update.
+                imageRequestId += 1;
+                for (const entry of captureImages) {
+                  if (entry.relative_path === path) entry.favorite = Boolean(data.favorite);
+                }
+                if (isFavoritesPage && !data.favorite) {
+                  const focus = hadFocus && (document.activeElement === button || document.activeElement === document.body);
+                  const index = captureImages.findIndex((entry) => entry.relative_path === path);
+                  captureImages = captureImages.filter((entry) => entry.relative_path !== path);
+                  totalCaptureCount = captureImages.length;
+                  renderGallery();
+                  if (focus) {
+                    const remaining = captureBrowser.querySelectorAll(".favorite-toggle");
+                    (remaining[Math.min(index, remaining.length - 1)] || document.getElementById("all-captures-link"))
+                      .focus({ preventScroll: true });
+                  }
+                }
+                statusElement.textContent = data.favorite ? "Added to Favorites" : "Removed from Favorites";
+              } catch (error) {
+                favoriteFeedback.textContent = error.message || "Could not update Favorites. Try again.";
+                statusElement.textContent = favoriteFeedback.textContent;
+              } finally {
+                pendingFavorites.delete(path);
+                syncFavoriteButtons();
+              }
+            });
+            return button;
           }
 
           function selectCapture(index) {
@@ -1179,6 +1387,7 @@ def render_page(page_name: str = "home") -> bytes:
             deleteButton.addEventListener("click", () => {
               deleteCapture(image);
             });
+            if (image.favorite_url) controls.appendChild(makeFavoriteButton(image));
             controls.append(downloadLink, deleteButton);
             captureInfo.append(text, controls);
             const family = getLookFamily(image);
@@ -1396,12 +1605,18 @@ def render_page(page_name: str = "home") -> bytes:
             renderedGalleryKey = galleryKey;
             captureBrowser.innerHTML = "";
             galleryCount.textContent = totalCaptureCount
-              ? !isGalleryPage && totalCaptureCount > visibleCaptures.length
+              ? isFavoritesPage
+                ? `${totalCaptureCount} favorite${totalCaptureCount === 1 ? "" : "s"}`
+                : !isGalleryPage && totalCaptureCount > visibleCaptures.length
                 ? `Showing ${visibleCaptures.length} of ${totalCaptureCount} items`
                 : `${totalCaptureCount} item${totalCaptureCount === 1 ? "" : "s"}`
               : "";
             if (!captureImages.length) {
-              captureBrowser.innerHTML = '<div class="empty">No captures yet.</div>';
+              captureBrowser.innerHTML = isFavoritesPage
+                ? '<div class="favorite-empty">' + iconSvg("heart") +
+                  '<strong>No favorites yet</strong><p>Tap the heart on any photo to keep it here.</p>' +
+                  '<a class="button" href="/gallery">Browse gallery</a></div>'
+                : '<div class="empty">No captures yet.</div>';
               return;
             }
 
@@ -1424,6 +1639,7 @@ def render_page(page_name: str = "home") -> bytes:
               const thumb = document.createElement("span");
               thumb.className = "gallery-thumb";
               let thumbnailLoaded = image.media_type === "video"
+                || isFavoritesPage
                 || index < INITIAL_THUMBNAIL_LIMIT
                 || loadedThumbnailPaths.has(image.relative_path);
               const loadThumbnail = () => {
@@ -1481,8 +1697,9 @@ def render_page(page_name: str = "home") -> bytes:
                 latestFrame.scrollIntoView({ block: "center" });
               });
               item.appendChild(previewButton);
+              if (image.favorite_url) item.appendChild(makeFavoriteButton(image));
               const family = getLookFamily(image);
-              if (isGalleryPage && image.filter_variants_url && family && !allLooksSaved(family)) {
+              if (isGalleryPage && !isFavoritesPage && image.filter_variants_url && family && !allLooksSaved(family)) {
                 item.appendChild(makeGalleryLookAction(family));
               }
               fragment.appendChild(item);
@@ -1512,6 +1729,7 @@ def render_page(page_name: str = "home") -> bytes:
             statusElement.textContent = `${totalCaptureCount} capture${totalCaptureCount === 1 ? "" : "s"}`;
             renderSelectedCapture();
             renderGallery();
+            syncFavoriteButtons();
           }
 
           function renderDetails(details) {
@@ -1616,7 +1834,8 @@ def render_page(page_name: str = "home") -> bytes:
 
           async function refreshImages(options = {}) {
             const requestId = ++imageRequestId;
-            const imagesUrl = isGalleryPage ? "/api/images" : `/api/images?limit=${HOME_GALLERY_LIMIT}`;
+            const imagesUrl = isFavoritesPage ? "/api/images?favorites=1"
+              : isGalleryPage ? "/api/images" : `/api/images?limit=${HOME_GALLERY_LIMIT}`;
             const response = await fetch(imagesUrl, { cache: "no-store" });
             if (!response.ok) throw new Error("Image request failed");
             const data = await response.json();
@@ -2141,7 +2360,7 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
                 self._send_bytes(render_page(), "text/html; charset=utf-8")
                 return
 
-            if request_path == "/gallery":
+            if request_path in ("/gallery", "/favorites"):
                 self._send_bytes(
                     render_page("gallery"), "text/html; charset=utf-8"
                 )
@@ -2149,13 +2368,19 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
 
             if request_path == "/api/images":
                 image_paths = iter_capture_images(project_root)
+                favorites_only = parse_qs(parsed_request.query).get("favorites") == ["1"]
+                if favorites_only:
+                    image_paths = [
+                        path for path in image_paths
+                        if media_type_for(path) == "image" and is_favorite(path)
+                    ]
                 limit = parse_capture_list_limit(parsed_request.query)
                 visible_paths = image_paths if limit is None else image_paths[:limit]
                 images = [build_capture_image(project_root, path) for path in visible_paths]
                 self._send_json(
                     {
                         "images": images,
-                        "related_looks": related_looks(project_root, images) if limit is not None else [],
+                        "related_looks": related_looks(project_root, images) if limit is not None and not favorites_only else [],
                         "total": len(image_paths),
                     }
                 )
@@ -2379,6 +2604,32 @@ def build_handler(project_root: Path, port: int, live_preview: LivePreview | Non
                         frame, "image/jpeg",
                         extra_headers={"Cross-Origin-Resource-Policy": "same-origin"},
                     )
+                return
+            if request_path.startswith("/api/favorites/"):
+                if self.headers.get("X-Tiny-Film-Favorite") != "1":
+                    self._send_json({"error": "Update Favorites from the camera page."}, HTTPStatus.FORBIDDEN)
+                    return
+                requested = parse_qs(urlsplit(self.path).query).get("favorite")
+                if requested not in (["0"], ["1"]):
+                    self._send_json({"error": "Choose whether to favorite this photo."}, HTTPStatus.BAD_REQUEST)
+                    return
+                relative_path = request_path[len("/api/favorites/"):]
+                decoded = unquote(relative_path)
+                if "\0" in decoded or any(part in ("", ".", "..") for part in decoded.split("/")):
+                    self._send_json({"error": "Photo not found."}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    with filter_export_lock:
+                        photo = get_capture_image_by_relative_path(project_root, relative_path)
+                        if photo is None or media_type_for(photo) != "image":
+                            self._send_json({"error": "Photo not found."}, HTTPStatus.NOT_FOUND)
+                            return
+                        favorite = set_favorite(photo, requested == ["1"])
+                except OSError:
+                    self._send_json({"error": "Could not update Favorites. Check available storage."},
+                                    HTTPStatus.INTERNAL_SERVER_ERROR)
+                else:
+                    self._send_json({"favorite": favorite})
                 return
             if request_path.startswith("/api/filter-variants/"):
                 if self.headers.get("X-Tiny-Film-Filter-Variants") != "1":
