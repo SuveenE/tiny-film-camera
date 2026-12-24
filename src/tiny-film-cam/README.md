@@ -113,6 +113,13 @@ The web app serves captures from `data/captures/` and exposes:
 - `GET /api/filter`
 - `GET /latest-image`
 
+After taking a photo, swipe left on the review image for older captures and
+right for newer ones. The Newer and Older controls (or the left and right arrow
+keys on a focused photo) also browse the recent captures, without needing to
+open the full gallery. Review uses the home gallery's 50 most recent captures
+plus any related saved looks, and loads only the selected full-resolution media.
+Live Preview remains the default and video controls continue to work normally.
+
 Tap the heart on a photo's review controls or gallery tile to add it to
 Favorites. The Favorites collection is stored on the camera and shared across
 connected browsers; un-favoriting never deletes the photo. Each saved filter

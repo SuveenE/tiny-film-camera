@@ -426,7 +426,72 @@ def render_page(page_name: str = "home") -> bytes:
             position: relative;
             box-shadow: var(--shadow);
           }
-          .latest-frame[data-media="image"] { min-height: 0; }
+          .latest-frame[data-media="image"] {
+            min-height: 0;
+            touch-action: pan-y pinch-zoom;
+          }
+          .latest-frame[data-media="image"] img {
+            -webkit-user-drag: none;
+          }
+          .review-navigation {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            margin: -12px 0;
+            gap: 8px;
+          }
+          .review-navigation[hidden] { display: none; }
+          .review-step {
+            appearance: none;
+            align-items: center;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 999px;
+            color: var(--muted);
+            cursor: pointer;
+            display: inline-flex;
+            font: inherit;
+            font-size: 12px;
+            gap: 3px;
+            min-height: 44px;
+            min-width: 44px;
+            padding: 0 6px;
+            justify-self: start;
+          }
+          .review-step:last-child { justify-self: end; }
+          .review-step[aria-disabled="true"] {
+            opacity: 0.38;
+            cursor: default;
+          }
+          .review-step svg {
+            width: 18px;
+            height: 18px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+          }
+          .review-step:focus-visible,
+          .latest-frame:focus-visible {
+            outline: 3px solid rgba(75, 120, 194, 0.5);
+            outline-offset: 2px;
+          }
+          .review-counter {
+            font-size: 12px;
+            color: var(--fg);
+            text-align: center;
+            white-space: nowrap;
+          }
+          .review-swipe-hint {
+            display: none;
+            color: var(--muted);
+            font-size: 10px;
+            margin-top: 2px;
+          }
+          @media (pointer: coarse) {
+            .review-swipe-hint:not([hidden]) { display: block; }
+          }
           .latest-frame img,
           .latest-frame video {
             display: block;
@@ -1145,6 +1210,20 @@ def render_page(page_name: str = "home") -> bytes:
               <img id="live-preview-image" alt="Live view from the camera" hidden>
             </div>
             <div class="latest-frame" id="latest-frame"></div>
+            <div class="review-navigation" id="review-navigation" role="group" aria-label="Review recent captures" hidden>
+              <button class="review-step" id="review-newer" type="button" aria-label="Newer capture" aria-controls="latest-frame">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+                Newer
+              </button>
+              <div class="review-counter">
+                <span id="review-counter" role="status" aria-live="polite" aria-atomic="true"></span>
+                <span class="review-swipe-hint" aria-hidden="true">Swipe photo</span>
+              </div>
+              <button class="review-step" id="review-older" type="button" aria-label="Older capture" aria-controls="latest-frame">
+                Older
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+              </button>
+            </div>
             <div class="capture-info" id="capture-info"></div>
           </section>
 
@@ -1187,6 +1266,11 @@ def render_page(page_name: str = "home") -> bytes:
           const INITIAL_THUMBNAIL_LIMIT = 3;
           const statusElement = document.getElementById("status");
           const latestFrame = document.getElementById("latest-frame");
+          const reviewNavigation = document.getElementById("review-navigation");
+          const reviewNewer = document.getElementById("review-newer");
+          const reviewOlder = document.getElementById("review-older");
+          const reviewCounter = document.getElementById("review-counter");
+          const reviewSwipeHint = reviewNavigation.querySelector(".review-swipe-hint");
           const captureInfo = document.getElementById("capture-info");
           const captureBrowser = document.getElementById("capture-browser");
           const galleryCount = document.getElementById("gallery-count");
@@ -1209,6 +1293,7 @@ def render_page(page_name: str = "home") -> bytes:
           const lookFamilies = new Map();
           let totalCaptureCount = 0;
           let selectedCaptureIndex = 0;
+          let reviewSwipe = null;
           let renderedCaptureKey = "";
           let renderedGalleryKey = "";
           let imageRequestId = 0;
@@ -1349,6 +1434,82 @@ def render_page(page_name: str = "home") -> bytes:
             selectedCaptureIndex = index;
             renderSelectedCapture();
             renderGallery();
+          }
+
+          function renderReviewNavigation() {
+            const image = captureImages[selectedCaptureIndex];
+            const reviewing = !isGalleryPage && !previewRequested && Boolean(image);
+            const count = captureImages.length;
+            reviewNavigation.hidden = !reviewing || count < 2;
+            const canSwipe = reviewing && image.media_type === "image" && count > 1;
+            reviewSwipeHint.hidden = !canSwipe;
+            if (canSwipe) {
+              latestFrame.tabIndex = 0;
+              latestFrame.setAttribute("role", "group");
+              latestFrame.setAttribute("aria-label", "Photo review. Swipe or use left and right arrow keys to browse.");
+            } else {
+              latestFrame.removeAttribute("tabindex");
+              latestFrame.removeAttribute("role");
+              latestFrame.removeAttribute("aria-label");
+            }
+            if (reviewNavigation.hidden) return;
+            const position = `${selectedCaptureIndex + 1} / ${count}`;
+            if (reviewCounter.textContent !== position) reviewCounter.textContent = position;
+            reviewNewer.setAttribute("aria-disabled", String(selectedCaptureIndex === 0));
+            reviewOlder.setAttribute("aria-disabled", String(selectedCaptureIndex === count - 1));
+          }
+
+          function stepReview(step) {
+            if (isGalleryPage || previewRequested || reviewNavigation.hidden) return;
+            const index = selectedCaptureIndex + step;
+            if (index >= 0 && index < captureImages.length) selectCapture(index);
+          }
+
+          function reviewSwipeStep(dx, dy) {
+            // Let vertical scrolling, taps and diagonal drags pass through.
+            if (Math.abs(dx) < 48 || Math.abs(dx) <= 1.35 * Math.abs(dy)) return 0;
+            return dx < 0 ? 1 : -1;
+          }
+
+          function bindReviewNavigation() {
+            reviewOlder.addEventListener("click", () => stepReview(1));
+            reviewNewer.addEventListener("click", () => stepReview(-1));
+            latestFrame.addEventListener("keydown", (event) => {
+              if (event.target !== latestFrame || previewRequested || latestFrame.dataset.media !== "image") return;
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                stepReview(event.key === "ArrowRight" ? 1 : -1);
+              }
+            });
+            latestFrame.addEventListener("pointerdown", (event) => {
+              if (!event.isPrimary) {
+                // Ignore multipoint gestures so pinch zoom remains native.
+                reviewSwipe = null;
+                return;
+              }
+              if (previewRequested || reviewNavigation.hidden || latestFrame.dataset.media !== "image"
+                  || (event.pointerType !== "touch" && event.pointerType !== "pen")
+                  || (window.visualViewport?.scale || 1) > 1.01) return;
+              reviewSwipe = {
+                pointerId: event.pointerId,
+                x: event.clientX,
+                y: event.clientY,
+                path: captureImages[selectedCaptureIndex]?.relative_path,
+              };
+              latestFrame.setPointerCapture(event.pointerId);
+            });
+            latestFrame.addEventListener("pointerup", (event) => {
+              const start = reviewSwipe;
+              if (!start || event.pointerId !== start.pointerId) return;
+              reviewSwipe = null;
+              if (previewRequested || latestFrame.dataset.media !== "image"
+                  || captureImages[selectedCaptureIndex]?.relative_path !== start.path) return;
+              const step = reviewSwipeStep(event.clientX - start.x, event.clientY - start.y);
+              if (step) stepReview(step);
+            });
+            for (const event of ["pointercancel", "lostpointercapture"]) {
+              latestFrame.addEventListener(event, () => { reviewSwipe = null; });
+            }
           }
 
           function clampCaptureIndex(index, images) {
@@ -1550,6 +1711,7 @@ def render_page(page_name: str = "home") -> bytes:
           }
 
           function renderSelectedCapture(force = false) {
+            renderReviewNavigation();
             if (isGalleryPage || previewRequested) return;
             if (!captureImages.length) {
               renderedCaptureKey = "";
@@ -1581,12 +1743,16 @@ def render_page(page_name: str = "home") -> bytes:
                 preview.poster = `${image.poster_url}?v=${encodeURIComponent(image.modified_unix || "")}`;
               }
               preview.src = `${previewSrc}#t=0.001`;
-              preview.addEventListener("error", () => renderMediaError(image), { once: true });
+              preview.addEventListener("error", () => {
+                // An old video can fail after the user has moved to a new shot.
+                if (latestFrame.contains(preview)) renderMediaError(image);
+              }, { once: true });
             } else {
               preview = document.createElement("img");
               preview.src = previewSrc;
               preview.alt = image.filename || "Capture";
               preview.decoding = "async";
+              preview.draggable = false;
             }
             latestFrame.appendChild(preview);
             renderCaptureInfo(image);
@@ -1594,10 +1760,18 @@ def render_page(page_name: str = "home") -> bytes:
 
           function renderGallery() {
             const visibleCaptures = isGalleryPage ? captureImages : captureImages.slice(0, HOME_GALLERY_LIMIT);
-            const galleryKey = `${isGalleryPage}:${selectedCaptureIndex}:${visibleCaptures
+            const galleryKey = `${isGalleryPage}:${visibleCaptures
               .map((image) => `${image.relative_path}:${image.modified_unix}`)
               .join("|")}`;
-            if (renderedGalleryKey === galleryKey) return;
+            if (renderedGalleryKey === galleryKey) {
+              // A review swipe only moves the selection, not the gallery items.
+              if (!isGalleryPage) {
+                captureBrowser.querySelectorAll(".gallery-item").forEach((item, index) => {
+                  item.classList.toggle("selected", index === selectedCaptureIndex);
+                });
+              }
+              return;
+            }
 
             renderedGalleryKey = galleryKey;
             captureBrowser.innerHTML = "";
@@ -1913,6 +2087,8 @@ def render_page(page_name: str = "home") -> bytes:
 
           function setPreviewMode(active, error = "") {
             previewRequested = active;
+            reviewSwipe = null;
+            renderReviewNavigation();
             latestFrame.hidden = active;
             captureInfo.hidden = active;
             livePreviewPanel.hidden = !active && !error;
@@ -2153,6 +2329,7 @@ def render_page(page_name: str = "home") -> bytes:
           });
           setInterval(() => refreshImages().catch(() => {}), 5000);
           if (!isGalleryPage) {
+            bindReviewNavigation();
             livePreviewButton.addEventListener("click", () => setPreviewMode(!previewRequested));
             document.addEventListener("visibilitychange", () => {
               if (document.hidden) stopPreviewPolling();
